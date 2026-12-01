@@ -1,0 +1,15 @@
+name: anime
+prompt: >-
+  anime key visual, cel shaded, vibrant palette, dramatic lighting,
+  detailed background, studio quality
+negative_prompt: >-
+  text, watermark, signature, photorealistic, 3d render, low quality, bad anatomy
+model: anything-v5
+lora: null
+lora_weight: 0.6
+steps: 28
+cfg_scale: 7.0
+width: 832
+height: 1216
+ken_burns: pan_right
+camera_motion: slow

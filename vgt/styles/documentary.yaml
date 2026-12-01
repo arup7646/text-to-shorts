@@ -1,0 +1,15 @@
+name: documentary
+prompt: >-
+  documentary photograph, natural light, muted tones, 50mm lens,
+  candid composition, fine grain
+negative_prompt: >-
+  text, watermark, logo, oversaturated, cartoon, illustration, painting
+model: realisticVisionV60B1_v51VAE
+lora: null
+lora_weight: 0.5
+steps: 30
+cfg_scale: 5.5
+width: 1024
+height: 1536
+ken_burns: zoom_out
+camera_motion: medium

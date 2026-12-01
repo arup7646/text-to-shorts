@@ -1,0 +1,16 @@
+name: cinematic
+prompt: >-
+  cinematic film still, anamorphic 35mm, volumetric light, deep shadows,
+  rich color grading, ultra detailed, photographic
+negative_prompt: >-
+  text, watermark, logo, signature, blurry, low quality, deformed, extra limbs,
+  cartoon, illustration
+model: sd_xl_base_1.0
+lora: null
+lora_weight: 0.7
+steps: 32
+cfg_scale: 6.5
+width: 1024
+height: 1536
+ken_burns: zoom_in
+camera_motion: slow

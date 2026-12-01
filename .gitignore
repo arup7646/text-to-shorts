@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.env
+.vgt/
+out/
+incoming/
+*.mp4
+*.wav
+*.png
+!examples/**/*.png
+.pytest_cache/
