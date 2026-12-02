@@ -1,44 +1,66 @@
-# videogpt-open
+<p align="center">
+  <img src="docs/logo.svg" width="420" alt="text to shorts">
+</p>
 
-An open-source, headless short-video pipeline: **script → scenes → images →
-voice-over → rendered vertical video**, with caching, resumability and a
-drop-folder watch mode so it can run unattended from cron or systemd.
+<p align="center">
+  <a href="https://github.com/arup7646/text-to-shorts/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/arup7646/text-to-shorts/ci.yml?style=flat-square"></a>
+  <img alt="python" src="https://img.shields.io/badge/python-3.9%2B-3776AB?style=flat-square">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square">
+  <img alt="ffmpeg" src="https://img.shields.io/badge/ffmpeg-zoompan%20%7C%20xfade-007808?style=flat-square">
+  <img alt="no API keys" src="https://img.shields.io/badge/API%20keys-none%20required-22d3ee?style=flat-square">
+</p>
 
-It runs with **zero API keys** out of the box. The default providers are
-offline stubs: a deterministic script splitter, procedural placeholder art and
-synthesised narration. Point the provider blocks at real services (any
-OpenAI-compatible LLM, Stable Diffusion WebUI, OpenAI Images, Replicate,
-ElevenLabs, Piper or espeak) when you want production output.
+<h3 align="center">Turn a paragraph into a captioned vertical video.</h3>
+
+<p align="center">
+  Script → scenes → images → voice → <strong>9:16 MP4</strong>.<br>
+  Offline stubs by default. Plug in any LLM, diffusion backend, or TTS when you want production output.
+</p>
+
+![text to shorts running in a terminal, next to a rendered 9:16 frame](docs/preview-desktop.png)
+
+## What it does
+
+- **One command, real output.** `vgt run story.txt` writes a 1080×1920 H.264/AAC
+  MP4 with narration, burned-in captions, Ken Burns motion and transitions.
+- **Works offline out of the box.** A deterministic script splitter, procedural
+  stills and synthesised narration mean no accounts, keys or network on the
+  first run.
+- **Bring your own backends.** OpenAI-compatible chat, Stable Diffusion WebUI,
+  OpenAI Images, Replicate, ElevenLabs, Piper and espeak are all one config
+  block away.
+- **Built to automate.** A drop-folder watch mode, `--json` output, a SQLite
+  library and content-addressed caching make it safe to run from cron or
+  systemd.
+- **Portable presets.** Styles round-trip as YAML or as the camelCase `sdData`
+  JSON used by hosted generators, and the full transition catalogue is mapped
+  to ffmpeg.
+
+## Quickstart
 
 ```bash
-pip install -e .
+gh repo clone arup7646/text-to-shorts
+cd text-to-shorts
+python -m pip install -e .
 vgt doctor
 vgt run examples/script.txt --style cinematic
 # -> out/script.mp4
 ```
 
----
+Output goes to `out/<slug>.mp4` (1080×1920, 30 fps). Per-project state, cached
+images/audio/clips and the SQLite library live under `.vgt/`.
 
-## Why
-
-This project reimplements, clean-room, the pipeline shape that powers a class
-of commercial "script to short video" apps:
-
-1. an LLM refines the script and splits it into scenes,
-2. each scene gets a still image from a diffusion backend using per-style
-   parameters (model, LoRA, steps, CFG, seed, negative prompt),
-3. each scene's narration is synthesised to audio,
-4. stills become Ken-Burns clips with captions and cross-transitions,
-5. everything is muxed into a 9:16 MP4 with an optional music bed.
-
-No code, keys, assets, branding or servers from any proprietary app are
-included. The bundled styles are original. See [Provenance](#provenance).
+<p align="center">
+  <img src="docs/preview-mobile.png" width="100%" alt="three scenes from a rendered short: captions, Ken Burns and transitions">
+</p>
 
 ## Install
 
+![install, check and render in three steps](docs/preview-install.png)
+
 ```bash
-git clone <your-fork> videogpt-open
-cd videogpt-open
+git clone https://github.com/arup7646/text-to-shorts
+cd text-to-shorts
 python -m pip install -e .            # core: PyYAML only
 python -m pip install -e '.[http]'    # + requests, for hosted providers
 ```
@@ -54,24 +76,20 @@ Requirements:
 
 Run `vgt doctor` to verify all of the above.
 
-## Quickstart
+## Why
 
-```bash
-# 1. render a script with the offline stubs
-vgt run examples/script.txt --name demo
+This project reimplements, clean-room, the pipeline shape that powers a class
+of commercial "script to short video" apps:
 
-# 2. same script, a style preset
-vgt run examples/script.txt --style cinematic --out renders/
+1. an LLM refines the script and splits it into scenes,
+2. each scene gets a still image from a diffusion backend using per-style
+   parameters (model, LoRA, steps, CFG, seed, negative prompt),
+3. each scene's narration is synthesised to audio,
+4. stills become Ken-Burns clips with captions and cross-transitions,
+5. everything is muxed into a 9:16 MP4 with an optional music bed.
 
-# 3. read the script from stdin
-cat story.txt | vgt run - --scenes 6 --workers 4
-
-# 4. list what you have rendered
-vgt list
-```
-
-Output goes to `out/<slug>.mp4` (1080×1920, 30 fps, H.264/AAC). Per-project
-state, cached images/audio/clips and the SQLite library live under `.vgt/`.
+No code, keys, assets, branding or servers from any proprietary app are
+included. The bundled styles are original. See [Provenance](#provenance).
 
 ## How a job flows
 
@@ -197,21 +215,21 @@ processes the current backlog and exits (useful from cron).
 ### cron
 
 ```cron
-*/5 * * * *  cd /srv/videogpt-open && .venv/bin/vgt watch --once --dir incoming >> var/watch.log 2>&1
+*/5 * * * *  cd /srv/text-to-shorts && .venv/bin/vgt watch --once --dir incoming >> var/watch.log 2>&1
 ```
 
 ### systemd
 
 ```ini
-# /etc/systemd/system/videogpt-watch.service
+# /etc/systemd/system/text-to-shorts-watch.service
 [Unit]
-Description=videogpt-open watch queue
+Description=text-to-shorts watch queue
 After=network-online.target
 
 [Service]
-WorkingDirectory=/srv/videogpt-open
+WorkingDirectory=/srv/text-to-shorts
 Environment=OPENAI_API_KEY=... ELEVENLABS_API_KEY=...
-ExecStart=/srv/videogpt-open/.venv/bin/vgt watch --dir incoming
+ExecStart=/srv/text-to-shorts/.venv/bin/vgt watch --dir incoming
 Restart=always
 RestartSec=10
 
@@ -220,7 +238,7 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-systemctl enable --now videogpt-watch
+systemctl enable --now text-to-shorts-watch
 ```
 
 ### Batch from a script
@@ -237,10 +255,10 @@ suppresses progress, so it composes with `jq`.
 ## Docker
 
 ```bash
-docker build -t videogpt-open .
+docker build -t text-to-shorts .
 docker run --rm -v "$PWD:/work" -w /work \
   -e OPENAI_API_KEY -e ELEVENLABS_API_KEY \
-  videogpt-open run story.txt --style cinematic
+  text-to-shorts run story.txt --style cinematic
 ```
 
 The image bundles ffmpeg and DejaVu fonts, so it works with no host setup.
@@ -262,6 +280,13 @@ The test suite renders a small real MP4 with the stub providers and asserts on
 the output container, so it validates the whole pipeline without network
 access.
 
+The README previews are generated from real render frames (no mockups):
+
+```bash
+python -m pip install -e '.[docs]'
+python docs/make_previews.py
+```
+
 ### Layout
 
 ```
@@ -281,6 +306,8 @@ vgt/
     tts.py          stub + elevenlabs + piper + espeak
 examples/
   config.yaml, script.txt, styles/*.yaml
+docs/
+  logo.svg, preview-*.png, frames/, make_previews.py
 ```
 
 Adding a provider is two lines in the relevant module:

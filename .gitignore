@@ -14,4 +14,6 @@ incoming/
 *.wav
 *.png
 !examples/**/*.png
+!docs/**/*.png
+!docs/**/*.svg
 .pytest_cache/

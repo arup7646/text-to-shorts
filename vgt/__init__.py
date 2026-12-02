@@ -1,4 +1,4 @@
-"""videogpt-open: an open, scriptable short-video pipeline.
+"""text-to-shorts: an open, scriptable short-video pipeline.
 
 Clean-room implementation of the workflow observed in a commercial
 "script -> AI images -> AI voice -> vertical video" app: the same stage

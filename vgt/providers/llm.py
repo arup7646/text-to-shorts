@@ -188,7 +188,7 @@ class OpenAILLM:
         try:
             import requests
         except ImportError as exc:  # pragma: no cover
-            raise ProviderError("install the http extra: pip install 'videogpt-open[http]'") from exc
+            raise ProviderError("install the http extra: pip install 'text-to-shorts[http]'") from exc
 
         system = self.system_prompt or (
             "You write narration for a vertical short video. Return strict JSON: "

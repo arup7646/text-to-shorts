@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160" role="img" aria-labelledby="title desc">
+  <title id="title">text to shorts</title>
+  <desc id="desc">A phone with a play button beside the wordmark text to shorts.</desc>
+  <rect x="16" y="14" width="78" height="132" rx="22" fill="#090e1c" stroke="#22d3ee" stroke-width="3"/>
+  <circle cx="55" cy="80" r="24" fill="#22d3ee" opacity="0.12"/>
+  <path d="M47 66 L72 80 L47 94 Z" fill="#22d3ee"/>
+  <text x="116" y="80" font-family="DejaVu Sans, Inter, Helvetica, Arial, sans-serif" font-size="46" font-weight="700" fill="#e5e7eb">text to shorts</text>
+  <text x="118" y="116" font-family="DejaVu Sans, Inter, Helvetica, Arial, sans-serif" font-size="18" fill="#94a3b8">script → scenes → images → voice → video</text>
+</svg>

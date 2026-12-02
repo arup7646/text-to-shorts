@@ -17,7 +17,7 @@ def _requests():
         return requests
     except ImportError as exc:  # pragma: no cover
         raise ProviderError(
-            "install the http extra: pip install 'videogpt-open[http]'"
+            "install the http extra: pip install 'text-to-shorts[http]'"
         ) from exc
 
 

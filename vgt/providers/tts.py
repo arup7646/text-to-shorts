@@ -92,7 +92,7 @@ class ElevenLabsTTS(BaseTTS):
             import requests
         except ImportError as exc:  # pragma: no cover
             raise ProviderError(
-                "install the http extra: pip install 'videogpt-open[http]'"
+                "install the http extra: pip install 'text-to-shorts[http]'"
             ) from exc
         api_key = os.environ.get(self.cfg.get("api_key_env") or "ELEVENLABS_API_KEY", "")
         if not api_key:

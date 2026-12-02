@@ -1,4 +1,4 @@
-# videogpt-open configuration
+# text-to-shorts configuration
 #
 # Every block is optional. With this file untouched, `vgt run script.txt`
 # produces a real MP4 using only local, offline (stub) providers.

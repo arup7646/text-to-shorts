@@ -3,19 +3,20 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "videogpt-open"
+name = "text-to-shorts"
 version = "0.2.0"
-description = "Open-source short-video pipeline: script -> scenes -> images -> voice -> rendered video, with a watch-mode automation queue."
+description = "Open-source script -> scenes -> images -> voice -> vertical video pipeline, with offline stubs and watch-mode automation."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-authors = [{ name = "videogpt-open contributors" }]
-keywords = ["video", "tts", "stable-diffusion", "automation", "ffmpeg"]
+authors = [{ name = "text-to-shorts contributors" }]
+keywords = ["video", "tts", "stable-diffusion", "automation", "ffmpeg", "shorts"]
 dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 http = ["requests>=2.31"]
 dev = ["pytest>=7"]
+docs = ["Pillow>=10"]
 
 [project.scripts]
 vgt = "vgt.cli:main"
