@@ -57,9 +57,7 @@ class SDWebUIImages(BaseImageProvider):
     def generate(self, prompt: str, preset, out_path: str) -> str:
         requests = _requests()
         width, height = self._size(preset)
-        full_prompt = prompt
-        if preset.lora:
-            full_prompt += f" <lora:{preset.lora}:{preset.lora_weight}>"
+        full_prompt = prompt + preset.lora_tags()
         payload = {
             "prompt": full_prompt,
             "negative_prompt": preset.negative_prompt,

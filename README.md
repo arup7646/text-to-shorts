@@ -103,8 +103,10 @@ directory records the hashes and lets an interrupted run resume.
 project:   { out_dir: out, work_dir: .vgt, fps: 30, width: 1080, height: 1920, workers: 2 }
 script:    { provider: stub, scenes: 4, max_chars_per_scene: 170 }
 images:    { provider: stub }
-tts:       { provider: stub }
+tts:       { provider: stub, stability: 0.5, similarity_boost: 0.75, volume: 1.0 }
 captions:  { enabled: true, size: 54, y: 0.78, max_chars: 34 }
+title:     { enabled: true, size: 64, x: 0.5, y: 0.10 }
+music:     { path: null, volume: 0.12, voice_volume: 1.0 }
 transitions: { type: fade, duration: 0.35 }
 render:    { crf: 20, preset: veryfast }
 ```
@@ -150,18 +152,34 @@ name: cinematic
 prompt: cinematic film still, anamorphic 35mm, volumetric light, rich color grading
 negative_prompt: text, watermark, logo, blurry, cartoon
 model: sd_xl_base_1.0
-lora: null
-lora_weight: 0.7
+lora:
+  - { name: film_grain, weight: 0.6 }
 steps: 32
 cfg_scale: 6.5
+seed: -1
 width: 1024
 height: 1536
-ken_burns: zoom_in      # zoom_in | zoom_out | pan_left | pan_right | pan_up | pan_down | none
+ken_burns: true
+camera_motion: zoom_in   # zoom_in | zoom_out | pan_left | pan_right | pan_up | pan_down | none
+camera_motion_strength: 1.0
 ```
 
 `vgt run story.txt --style cinematic` resolves the name against `styles/`,
 then `examples/styles/`. Pass a path to use a file anywhere. `vgt styles`
 lists what is available.
+
+The same preset also round-trips through the camelCase `sdData` object used by
+the hosted app, so exported presets can be imported without hand-editing:
+
+```bash
+vgt run story.txt --style cinematic --motion pan_left --seed 42 --transition WipeLeft
+vgt transitions            # app catalogue names + ffmpeg xfade names
+vgt export-style cinematic --out cine.json    # sdData JSON
+vgt import-style cine.json --out styles       # back to YAML
+```
+
+Transition names are normalised, so `WipeLeft`, `wipe_left`, `wipeleft` and
+`ZoomInBottomLeft` all resolve; unknown names fall back to `fade`.
 
 ## Automation
 
@@ -248,7 +266,7 @@ access.
 
 ```
 vgt/
-  cli.py            run / watch / list / styles / doctor
+  cli.py            run / watch / list / styles / transitions / import-export / doctor
   config.py         defaults + YAML merge
   models.py         StylePreset, Scene, Project
   pipeline.py       staged orchestration, caching, resume

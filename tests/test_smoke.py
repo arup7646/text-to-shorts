@@ -22,9 +22,72 @@ def test_slugify():
 def test_style_preset_roundtrip():
     preset = StylePreset.from_dict({"name": "x", "steps": 12, "ken_burns": "bogus"})
     assert preset.steps == 12
-    assert preset.ken_burns == "zoom_in"
+    assert preset.ken_burns is True
+    assert preset.camera_motion == "zoom_in"
+
+    # legacy presets stored the motion name in `ken_burns`
+    legacy = StylePreset.from_dict({"name": "y", "ken_burns": "pan_left"})
+    assert legacy.ken_burns is True
+    assert legacy.camera_motion == "pan_left"
+    assert legacy.motion == "pan_left"
+
+    still = StylePreset.from_dict({"name": "z", "ken_burns": False})
+    assert still.motion == "none"
+
+    lora = StylePreset.from_dict({"lora": [{"name": "foo", "weight": 0.4}]})
+    assert lora.lora[0].name == "foo"
+    assert "<lora:foo:0.4>" in lora.lora_tags()
+
     data = preset.to_dict()
     assert data["name"] == "x"
+    assert data["camera_motion"] == "zoom_in"
+
+
+def test_transition_aliases():
+    from vgt.render import resolve_transition, transition_names
+
+    assert resolve_transition("WipeLeft") == "wipeleft"
+    assert resolve_transition("FadeGrayscale") == "fadegrays"
+    assert resolve_transition("DreamyZoom") == "zoomin"
+    assert resolve_transition("zoom_in_bottom_left") == "diagbl"
+    assert resolve_transition("nope") == "fade"
+    assert resolve_transition("none") == "none"
+    assert "zoomin" in transition_names()
+
+
+def test_sd_data_roundtrip():
+    preset = StylePreset.from_dict(
+        {
+            "name": "cine",
+            "model": "sd_xl",
+            "prompt": "film still",
+            "negative_prompt": "text",
+            "steps": 30,
+            "cfg_scale": 6.0,
+            "seed": 42,
+            "ken_burns": True,
+            "camera_motion": "pan_left",
+            "camera_motion_strength": 0.8,
+            "lora": [{"name": "foo", "weight": 0.4}],
+        }
+    )
+    data = preset.to_sd_data()
+    assert data["negativePrompt"] == "text"
+    assert data["cfgScale"] == 6.0
+    assert data["cameraMotion"] == "pan_left"
+    assert data["kenBurns"] is True
+
+    again = StylePreset.from_sd_data(json.dumps(data))
+    assert again.model == "sd_xl"
+    assert again.negative_prompt == "text"
+    assert again.camera_motion == "pan_left"
+    assert again.camera_motion_strength == 0.8
+    assert again.lora[0].name == "foo"
+
+    wrapped = StylePreset.from_sd_data(
+        {"name": "Wrapped", "sdData": json.dumps({"model": "m", "prompt": "p", "steps": 5})}
+    )
+    assert wrapped.name == "Wrapped" and wrapped.model == "m" and wrapped.steps == 5
 
 
 def test_project_roundtrip(tmp_path):

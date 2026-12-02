@@ -13,8 +13,9 @@ from . import providers
 from .config import Config, load_style
 from .ffmpeg_tools import FFmpegError, ffmpeg_path, has_filter
 from .library import Library
+from .models import MOTIONS, StylePreset, resolve_motion, slugify
 from .pipeline import Pipeline
-from .render import resolve_font
+from .render import resolve_font, resolve_transition, transition_names
 
 
 def _styles_dir(cfg: Config) -> Optional[Path]:
@@ -56,6 +57,17 @@ def _apply_overrides(cfg: Config, args: argparse.Namespace) -> None:
         cfg.data.setdefault("music", {})["path"] = None
     if getattr(args, "out", None):
         cfg.data["project"]["out_dir"] = args.out
+    if getattr(args, "transition", None):
+        cfg.data.setdefault("transitions", {})["type"] = resolve_transition(args.transition)
+    if getattr(args, "motion", None):
+        motion = resolve_motion(args.motion, default="")
+        if not motion:
+            raise SystemExit(
+                f"unknown motion {args.motion!r}; choose from {', '.join(MOTIONS)}"
+            )
+        cfg.data.setdefault("style", {})["camera_motion"] = motion
+    if getattr(args, "seed", None) is not None:
+        cfg.data.setdefault("style", {})["seed"] = int(args.seed)
 
 
 def _make_logger(quiet: bool, json_mode: bool):
@@ -193,6 +205,45 @@ def cmd_styles(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
+def cmd_import_style(args: argparse.Namespace, cfg: Config) -> int:
+    import yaml
+
+    source = Path(args.file).expanduser()
+    preset = StylePreset.from_sd_data(source.read_text(encoding="utf-8"))
+    if args.name:
+        preset.name = args.name
+    directory = Path(args.out).expanduser() if args.out else (_styles_dir(cfg) or Path("styles"))
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{slugify(preset.name)}.yaml"
+    with open(target, "w", encoding="utf-8") as fh:
+        yaml.safe_dump(preset.to_dict(), fh, sort_keys=False, allow_unicode=True)
+    print(target)
+    return 0
+
+
+def cmd_export_style(args: argparse.Namespace, cfg: Config) -> int:
+    data = load_style(args.style, _styles_dir(cfg))
+    preset = StylePreset.from_dict(data)
+    payload = json.dumps(preset.to_sd_data(), indent=2)
+    if args.out:
+        Path(args.out).expanduser().write_text(payload + "\n", encoding="utf-8")
+        print(args.out)
+    else:
+        print(payload)
+    return 0
+
+
+def cmd_transitions(args: argparse.Namespace, cfg: Config) -> int:
+    names = transition_names()
+    if args.json:
+        print(json.dumps({"transitions": names}, indent=2))
+    else:
+        print("transitions (app names and ffmpeg xfade names):")
+        for name in names:
+            print(f"  {name}")
+    return 0
+
+
 def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     ok = True
     print(f"python      {sys.version.split()[0]}")
@@ -219,6 +270,14 @@ def cmd_doctor(args: argparse.Namespace, cfg: Config) -> int:
     return 0 if ok else 1
 
 
+def _add_common_flags(parser: argparse.ArgumentParser) -> None:
+    """Accept --json/-q after the subcommand as well as before it."""
+    parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
+                        help="machine readable output")
+    parser.add_argument("-q", "--quiet", action="store_true", default=argparse.SUPPRESS,
+                        help="suppress progress output")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vgt",
@@ -231,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="render one script")
+    _add_common_flags(run)
     run.add_argument("script", help="script text file, or - for stdin")
     run.add_argument("-n", "--name", help="project name / output slug")
     run.add_argument("-s", "--style", help="style preset name or YAML path")
@@ -243,9 +303,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--music", help="background music file")
     run.add_argument("--no-music", action="store_true")
     run.add_argument("--no-captions", action="store_true")
+    run.add_argument("--transition", help="scene transition (app or ffmpeg name)")
+    run.add_argument("--motion", help="camera motion: " + ", ".join(MOTIONS))
+    run.add_argument("--seed", type=int, help="diffusion seed (-1 = random)")
     run.set_defaults(func=cmd_run)
 
     watch = sub.add_parser("watch", help="watch a folder and render every new script")
+    _add_common_flags(watch)
     watch.add_argument("--dir", default="incoming", help="drop folder (default: incoming)")
     watch.add_argument("--pattern", default="*.txt", help="glob for scripts (default: *.txt)")
     watch.add_argument("--interval", type=float, default=15.0, help="poll seconds")
@@ -260,17 +324,40 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--music")
     watch.add_argument("--no-music", action="store_true")
     watch.add_argument("--no-captions", action="store_true")
+    watch.add_argument("--transition")
+    watch.add_argument("--motion")
+    watch.add_argument("--seed", type=int)
     watch.set_defaults(func=cmd_watch)
 
     lst = sub.add_parser("list", help="list rendered projects")
+    _add_common_flags(lst)
     lst.add_argument("--limit", type=int, default=50)
     lst.set_defaults(func=cmd_list)
 
     styles = sub.add_parser("styles", help="list available style presets")
+    _add_common_flags(styles)
     styles.add_argument("--dir")
     styles.set_defaults(func=cmd_styles)
 
+    trans = sub.add_parser("transitions", help="list supported transitions")
+    _add_common_flags(trans)
+    trans.set_defaults(func=cmd_transitions)
+
+    imp = sub.add_parser("import-style", help="import a style from sdData JSON")
+    _add_common_flags(imp)
+    imp.add_argument("file", help="JSON file containing an sdData object")
+    imp.add_argument("--name", help="override the preset name")
+    imp.add_argument("--out", help="directory for the generated YAML")
+    imp.set_defaults(func=cmd_import_style)
+
+    exp = sub.add_parser("export-style", help="print a preset as sdData JSON")
+    _add_common_flags(exp)
+    exp.add_argument("style", help="style name or YAML path")
+    exp.add_argument("--out", help="write JSON to this file")
+    exp.set_defaults(func=cmd_export_style)
+
     doctor = sub.add_parser("doctor", help="check the environment")
+    _add_common_flags(doctor)
     doctor.set_defaults(func=cmd_doctor)
 
     return parser

@@ -40,12 +40,27 @@ tts:
   voice: 21m00Tcm4TlvDq8ikWAM
   api_key_env: ELEVENLABS_API_KEY
   speed: 1.0
+  stability: 0.5
+  similarity_boost: 0.75
+  volume: 1.0
   # piper_model: /opt/piper/en_US-amy-medium.onnx
   # binary: piper
 
 music:
   path: null            # e.g. assets/bed.mp3
   volume: 0.12
+  voice_volume: 1.0     # narration gain before the music mix
+
+title:
+  enabled: true
+  text: null            # falls back to the script title
+  font: null
+  size: 64
+  color: white
+  stroke: 3
+  stroke_color: black
+  x: 0.5
+  y: 0.10
 
 captions:
   enabled: true
@@ -58,7 +73,7 @@ captions:
   max_chars: 34         # wrap width per line
 
 transitions:
-  type: fade            # fade | dissolve | wipeleft | slideright | none
+  type: fade            # any name from `vgt transitions`; unknown -> fade
   duration: 0.35
 
 render:

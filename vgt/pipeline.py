@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import providers, render
 from .config import Config
-from .models import Project, Scene, StylePreset, slugify
+from .models import Project, Scene, StylePreset, resolve_motion, slugify
 
 
 def _hash_json(payload: Any) -> str:
@@ -137,6 +137,10 @@ class Pipeline:
                     index=index,
                     text=str(item.get("text", "")).strip(),
                     image_prompt=str(item.get("image_prompt", "")).strip(),
+                    motion=str(item.get("motion") or ""),
+                    transition=str(item.get("transition") or ""),
+                    effect=str(item.get("effect") or ""),
+                    keyword=str(item.get("keyword") or ""),
                 )
                 old = previous.get(index)
                 if old and old.text == scene.text and old.image_prompt == scene.image_prompt:
@@ -144,6 +148,11 @@ class Pipeline:
                     scene.audio_path = old.audio_path
                     scene.clip_path = old.clip_path
                     scene.duration = old.duration
+                if old:
+                    scene.motion = old.motion or scene.motion
+                    scene.transition = old.transition or scene.transition
+                    scene.effect = old.effect or scene.effect
+                    scene.keyword = old.keyword or scene.keyword
                 rebuilt.append(scene)
             if not rebuilt:
                 raise RuntimeError("script stage produced no scenes")
@@ -195,11 +204,15 @@ class Pipeline:
         for position, scene in enumerate(project.scenes):
             self._emit("clips", position, total, f"scene {scene.index}")
             target = clips_dir / f"scene_{scene.index:02d}.mp4"
+            motion = resolve_motion(scene.motion or preset.motion)
+            effect = scene.effect
             key = _hash_json(
                 {
                     "image": image_hashes.get(str(scene.index)) or scene.image_path,
                     "audio": tts_hashes.get(str(scene.index)) or scene.audio_path,
-                    "motion": preset.ken_burns,
+                    "motion": motion,
+                    "motion_strength": preset.camera_motion_strength,
+                    "effect": effect,
                     "fps": fps,
                     "size": [width, height],
                     "captions": cfg.section("captions"),
@@ -217,7 +230,9 @@ class Pipeline:
                 width=width,
                 height=height,
                 fps=fps,
-                motion=preset.ken_burns,
+                motion=motion,
+                motion_strength=preset.camera_motion_strength,
+                effect=effect,
                 caption=scene.text,
                 cfg=cfg.data,
                 workdir=str(work),
@@ -238,14 +253,21 @@ class Pipeline:
 
         clips = [s.clip_path for s in project.scenes]
         durations = [s.duration for s in project.scenes]
+        scene_transitions = [s.transition for s in project.scenes]
         music_cfg = cfg.section("music")
         music_path = cfg.path(music_cfg.get("path")) if music_cfg.get("path") else None
+
+        title_cfg = cfg.section("title")
+        title_text = str(title_cfg.get("text") or project.title or "").strip()
+        title_active = bool(title_cfg.get("enabled", True)) and bool(title_text)
 
         master = work / "master.mp4"
         final_key = _hash_json(
             {
                 "clips": clip_hashes,
                 "transitions": cfg.section("transitions"),
+                "scene_transitions": scene_transitions,
+                "title": {"cfg": title_cfg, "text": title_text},
                 "render": cfg.section("render"),
                 "music": music_cfg,
                 "out": str(final_path),
@@ -255,19 +277,40 @@ class Pipeline:
             self.log("assemble: cached")
         else:
             self._emit("assemble", 0, 1, "joining clips")
-            render.assemble(clips, str(master), cfg=cfg.data, durations=durations)
+            render.assemble(
+                clips,
+                str(master),
+                cfg=cfg.data,
+                durations=durations,
+                transitions=scene_transitions,
+            )
+            source_video = str(master)
+            if title_active:
+                self._emit("assemble", 0, 1, "title")
+                titled = work / "titled.mp4"
+                render.add_title(
+                    source_video,
+                    str(titled),
+                    title_text,
+                    width=width,
+                    height=height,
+                    cfg=cfg.data,
+                    duration=render.probe_duration(source_video),
+                )
+                source_video = str(titled)
             if music_path and Path(music_path).exists():
                 self._emit("assemble", 0, 1, "mixing music")
                 render.add_music(
-                    str(master),
+                    source_video,
                     str(music_path),
                     str(final_path),
                     volume=float(music_cfg.get("volume", 0.12)),
+                    voice_volume=float(music_cfg.get("voice_volume", 1.0)),
                 )
             else:
                 if final_path.exists():
                     final_path.unlink()
-                os.replace(master, final_path)
+                os.replace(source_video, final_path)
             hashes["final"] = final_key
             self._emit("assemble", 1, 1, str(final_path))
 
