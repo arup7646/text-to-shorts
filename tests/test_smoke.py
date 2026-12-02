@@ -113,6 +113,27 @@ def test_stub_script_provider():
     assert all(scene["image_prompt"] for scene in result["scenes"])
 
 
+def test_llm_accepts_hosted_parsed_schema():
+    from vgt.providers.llm import _normalize_scenes
+
+    data = {
+        "answer": "ok",
+        "parsed": [
+            {
+                "imagesDescriptions": ["a wet street at night", "neon reflections"],
+                "voiceoverDescription": "It rained all evening.",
+            }
+        ],
+    }
+    scenes = _normalize_scenes(data)
+    assert scenes[0]["text"] == "It rained all evening."
+    assert scenes[0]["image_prompt"] == "a wet street at night"
+
+    flat = _normalize_scenes({"parsed": ["First line.", "Second line."]})
+    assert [s["text"] for s in flat] == ["First line.", "Second line."]
+    assert all(s["image_prompt"] for s in flat)
+
+
 def test_stub_tts_writes_wav(tmp_path):
     tts = get_provider("tts", {"provider": "stub"})
     out = tmp_path / "a.wav"

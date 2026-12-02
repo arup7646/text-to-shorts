@@ -77,6 +77,52 @@ def fallback_visual(text: str) -> str:
     )
 
 
+def _scene_from_item(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Accept our schema and the hosted app's `Parsed` shape."""
+    images = item.get("imagesDescriptions") or item.get("images_descriptions") or []
+    if isinstance(images, str):
+        images = [images]
+    text = (
+        item.get("text")
+        or item.get("voiceoverDescription")
+        or item.get("voiceover_description")
+        or ""
+    ).strip()
+    prompt = item.get("image_prompt") or item.get("imagePrompt") or ""
+    if not prompt and images:
+        prompt = str(images[0])
+    scene: Dict[str, Any] = {"text": text, "image_prompt": prompt or fallback_visual(text)}
+    for key in ("motion", "transition", "effect", "keyword"):
+        value = item.get(key)
+        if value:
+            scene[key] = str(value)
+    return scene
+
+
+def _normalize_scenes(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw = data.get("scenes")
+    if not raw and data.get("parsed") is not None:
+        raw = data["parsed"]
+    if isinstance(raw, dict):
+        raw = [raw]
+    if isinstance(raw, list) and raw and isinstance(raw[0], str):
+        raw = [{"voiceoverDescription": s} for s in raw]
+    out: List[Dict[str, Any]] = []
+    for item in raw or []:
+        if isinstance(item, str):
+            item = {"voiceoverDescription": item}
+        if not isinstance(item, dict):
+            continue
+        scene = _scene_from_item(item)
+        if scene["text"]:
+            out.append(scene)
+    if not out and data.get("answer"):
+        # plain-text answer: one scene per sentence
+        for sentence in split_sentences(str(data["answer"])):
+            out.append({"text": sentence, "image_prompt": fallback_visual(sentence)})
+    return out
+
+
 class StubLLM:
     """Deterministic offline script splitter.
 
@@ -146,7 +192,13 @@ class OpenAILLM:
 
         system = self.system_prompt or (
             "You write narration for a vertical short video. Return strict JSON: "
-            '{"title": str, "scenes": [{"text": str, "image_prompt": str}]}.'
+            '{"title": str, "scenes": [{"text": str, "image_prompt": str, '
+            '"motion": str, "transition": str, "effect": str, "keyword": str}]}. '
+            "motion is one of zoom_in, zoom_out, pan_left, pan_right, pan_up, "
+            "pan_down, none. transition is an ffmpeg xfade name such as fade, "
+            "dissolve, wipeleft, zoomin. effect is one of warm, cool, mono, "
+            "vignette, grain, contrast or empty. keyword is a short stock-footage "
+            "search phrase. The last four fields are optional."
         )
         user = (
             f"Split this script into exactly {scenes} scenes.\n"
@@ -175,17 +227,7 @@ class OpenAILLM:
         payload = response.json()
         content = payload["choices"][0]["message"]["content"]
         data = _parse_json_blob(content)
-        out_scenes = []
-        for item in data.get("scenes") or []:
-            text = str(item.get("text", "")).strip()
-            if not text:
-                continue
-            out_scenes.append(
-                {
-                    "text": text,
-                    "image_prompt": str(item.get("image_prompt") or fallback_visual(text)),
-                }
-            )
+        out_scenes = _normalize_scenes(data)
         if not out_scenes:
             raise ProviderError("LLM returned no usable scenes")
         return {"title": str(data.get("title") or "").strip(), "scenes": out_scenes}
