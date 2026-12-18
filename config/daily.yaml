@@ -1,0 +1,90 @@
+# Daily automation defaults for scripts/daily_short.py
+#
+# daily_short.py loads this file, resolves project.out_dir / work_dir to
+# absolute paths, selects providers from the available secrets/tools, and
+# writes a temporary runtime config for `vgt run`. Nothing in this file is a
+# secret; keys are only read from the environment variable names below.
+
+project:
+  out_dir: out
+  work_dir: .vgt
+  fps: 30
+  width: 1080
+  height: 1920
+  workers: 2
+  cache: true
+  keep_intermediate: false
+  # Hard Shorts limit. The pipeline speeds narration up slightly only if the
+  # natural read would overshoot, so no sentence is cut off.
+  max_duration: 59.5
+  max_audio_speed: 1.8
+
+style:
+  name: cartoon
+
+script:
+  # daily_short.py writes and length-checks the narration first; vgt only
+  # splits it into scenes here.
+  provider: stub
+  model: gpt-4o-mini
+  api_key_env: OPENAI_API_KEY
+  scenes: 5
+  max_chars_per_scene: 170
+
+images:
+  provider: stub          # auto: openai -> nvidia -> replicate -> stub
+  # Empty means the provider default. OpenAI uses https://api.openai.com/v1
+  # unless OPENAI_BASE_URL is set; NVIDIA NIM defaults to
+  # https://ai.api.nvidia.com/v1/genai; sdwebui needs a local server URL here.
+  base_url: null
+  model: gpt-image-1
+  api_key_env: OPENAI_API_KEY
+  timeout: 240
+
+tts:
+  provider: espeak        # auto: elevenlabs -> espeak -> stub
+  voice: en-us
+  api_key_env: ELEVENLABS_API_KEY
+  speed: 1.0
+  stability: 0.5
+  similarity_boost: 0.75
+  volume: 1.0
+  piper_model: ""
+
+music:
+  path: null
+  volume: 0.12
+  voice_volume: 1.0
+
+title:
+  enabled: true
+  text: null
+  font: null
+  size: 60
+  color: white
+  stroke: 3
+  stroke_color: black
+  x: 0.5
+  y: 0.09
+
+captions:
+  enabled: true
+  font: null
+  size: 54
+  color: white
+  stroke: 3
+  stroke_color: black
+  y: 0.78
+  max_chars: 34
+
+transitions:
+  type: fade
+  duration: 0.35
+
+render:
+  crf: 20
+  preset: veryfast
+  audio_bitrate: 192k
+  # Clip tail padding + Ken Burns zoompan are handled by vgt.
+  scene_padding: 0.35
+  min_scene_duration: 1.2

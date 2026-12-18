@@ -23,6 +23,8 @@ DEFAULTS: Dict[str, Any] = {
         "workers": 2,
         "cache": True,
         "keep_intermediate": True,
+        "max_duration": None,
+        "max_audio_speed": 2.0,
     },
     "style": {"name": "default"},
     "script": {
@@ -79,7 +81,13 @@ DEFAULTS: Dict[str, Any] = {
         "max_chars": 34,
     },
     "transitions": {"type": "fade", "duration": 0.35},
-    "render": {"crf": 20, "preset": "veryfast", "audio_bitrate": "192k"},
+    "render": {
+        "crf": 20,
+        "preset": "veryfast",
+        "audio_bitrate": "192k",
+        "scene_padding": 0.35,
+        "min_scene_duration": 1.2,
+    },
 }
 
 

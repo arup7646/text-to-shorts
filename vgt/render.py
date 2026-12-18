@@ -202,6 +202,22 @@ def _effect_filter(name: str) -> Optional[str]:
     return EFFECT_FILTERS.get(name)
 
 
+def audio_tempo_filter(speed: float) -> str:
+    """Build an atempo filter chain for a playback speed factor."""
+    value = max(0.5, min(4.0, float(speed or 1.0)))
+    if abs(value - 1.0) < 1e-4:
+        return ""
+    factors: List[float] = []
+    while value > 2.0:
+        factors.append(2.0)
+        value /= 2.0
+    while value < 0.5:
+        factors.append(0.5)
+        value /= 0.5
+    factors.append(value)
+    return ",".join(f"atempo={factor:.6f}" for factor in factors)
+
+
 def build_clip(
     image: str,
     audio: Optional[str],
@@ -217,15 +233,22 @@ def build_clip(
     caption: str = "",
     cfg: Optional[Dict[str, Any]] = None,
     workdir: Optional[str] = None,
+    audio_speed: float = 1.0,
 ) -> float:
     """Render one Ken-Burns clip with narration + burned-in caption."""
     cfg = cfg or {}
     captions = cfg.get("captions") or {}
     render_cfg = cfg.get("render") or {}
+    padding = float(render_cfg.get("scene_padding", 0.35))
+    min_duration = float(render_cfg.get("min_scene_duration", 1.2))
+    speed = max(0.5, min(4.0, float(audio_speed or 1.0)))
 
     if duration is None:
-        duration = probe_duration(audio) if audio else 0.0
-        duration = max(1.2, duration + 0.35)
+        raw = probe_duration(audio) if audio else 0.0
+        if raw > 0:
+            duration = max(min_duration, raw / speed + padding)
+        else:
+            duration = min_duration
     duration = round(float(duration), 3)
     frames = max(1, int(round(duration * fps)))
 
@@ -276,8 +299,10 @@ def build_clip(
             vlabel = "vcap"
 
     if audio and os.path.exists(audio):
+        tempo = audio_tempo_filter(speed)
+        tempo_prefix = f"{tempo}," if tempo else ""
         filters.append(
-            f"[1:a]aresample=44100,apad,atrim=0:{duration},asetpts=N/SR/TB[a]"
+            f"[1:a]{tempo_prefix}aresample=44100,apad,atrim=0:{duration},asetpts=N/SR/TB[a]"
         )
     else:
         filters.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{duration}[a]")

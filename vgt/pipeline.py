@@ -25,6 +25,21 @@ def _hash_json(payload: Any) -> str:
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
+def estimate_span(durations: List[float], transitions: Dict[str, Any]) -> float:
+    """Estimated output length for clips joined with xfade/acrossfade."""
+    durations = [max(0.0, float(d)) for d in durations]
+    if not durations:
+        return 0.0
+    if len(durations) == 1:
+        return durations[0]
+    cfg = transitions or {}
+    if render.resolve_transition(cfg.get("type", "fade"), "fade") == "none":
+        return sum(durations)
+    overlap = max(0.05, float(cfg.get("duration", 0.35)))
+    overlap = min(overlap, min(durations) / 2.0)
+    return sum(durations) - overlap * (len(durations) - 1)
+
+
 def _retry(fn: Callable[[], Any], attempts: int = 3, delay: float = 1.5):
     last: Optional[Exception] = None
     for i in range(attempts):
@@ -198,7 +213,64 @@ class Pipeline:
 
         self._run_parallel(project.scenes, make_audio, "tts")
 
-        # -- 4. clips ----------------------------------------------------------
+        # -- 4. pacing / duration budget --------------------------------------
+        render_cfg = cfg.section("render")
+        scene_padding = float(render_cfg.get("scene_padding", 0.35))
+        min_scene_duration = float(render_cfg.get("min_scene_duration", 1.2))
+        max_duration = cfg.get("project.max_duration")
+        try:
+            max_duration = float(max_duration) if max_duration not in (None, "", 0) else None
+        except (TypeError, ValueError):
+            raise ValueError("project.max_duration must be a number of seconds or null")
+        audio_speed = 1.0
+        if max_duration:
+            raw_audio = [
+                render.probe_duration(scene.audio_path) if scene.audio_path else 0.0
+                for scene in project.scenes
+            ]
+
+            def total_at(speed: float) -> float:
+                durations = []
+                for raw in raw_audio:
+                    if raw > 0:
+                        duration = max(min_scene_duration, raw / speed + scene_padding)
+                    else:
+                        duration = min_scene_duration
+                    durations.append(round(duration, 3))
+                return estimate_span(durations, cfg.section("transitions"))
+
+            # Leave room for per-clip frame rounding and container muxing.
+            safety = 0.15 + len(project.scenes) / max(1, fps)
+            budget = max(0.1, max_duration - safety)
+            base_total = total_at(1.0)
+            max_speed = max(1.0, float(cfg.get("project.max_audio_speed", 2.0) or 2.0))
+            if base_total > budget:
+                if total_at(max_speed) > budget:
+                    raise RuntimeError(
+                        f"narration needs {base_total:.2f}s and still exceeds the "
+                        f"{max_duration:g}s limit at {max_speed:g}x speed; "
+                        "shorten the script or raise project.max_duration"
+                    )
+                lo, hi = 1.0, max_speed
+                for _ in range(30):
+                    mid = (lo + hi) / 2.0
+                    if total_at(mid) <= budget:
+                        hi = mid
+                    else:
+                        lo = mid
+                audio_speed = hi
+                self.log(
+                    f"pacing: narration at {audio_speed:.3f}x to fit "
+                    f"{max_duration:g}s"
+                )
+            project.meta["pacing"] = {
+                "max_duration": max_duration,
+                "budget": round(budget, 3),
+                "audio_speed": round(audio_speed, 4),
+                "estimated_duration": round(total_at(audio_speed), 3),
+            }
+
+        # -- 5. clips ----------------------------------------------------------
         clip_hashes = hashes.setdefault("clips", {})
         total = len(project.scenes)
         for position, scene in enumerate(project.scenes):
@@ -217,6 +289,7 @@ class Pipeline:
                     "size": [width, height],
                     "captions": cfg.section("captions"),
                     "render": cfg.section("render"),
+                    "audio_speed": round(audio_speed, 6),
                 }
             )
             if use_cache and target.exists() and clip_hashes.get(str(scene.index)) == key:
@@ -236,13 +309,14 @@ class Pipeline:
                 caption=scene.text,
                 cfg=cfg.data,
                 workdir=str(work),
+                audio_speed=audio_speed,
             )
             clip_hashes[str(scene.index)] = key
             scene.clip_path = str(target)
             scene.duration = duration
         self._emit("clips", total, total, "")
 
-        # -- 5. assemble -------------------------------------------------------
+        # -- 6. assemble -------------------------------------------------------
         out_dir = cfg.path(out_path or cfg.get("project.out_dir", "out")) or Path("out")
         if out_dir.suffix == ".mp4":
             final_path = out_dir
@@ -313,6 +387,17 @@ class Pipeline:
                 os.replace(source_video, final_path)
             hashes["final"] = final_key
             self._emit("assemble", 1, 1, str(final_path))
+
+        if max_duration:
+            actual_duration = render.probe_duration(str(final_path))
+            if actual_duration > max_duration + 0.01:
+                raise RuntimeError(
+                    f"final video is {actual_duration:.2f}s, exceeding "
+                    f"project.max_duration={max_duration:g}s"
+                )
+            project.meta.setdefault("pacing", {})["final_duration"] = round(
+                actual_duration, 3
+            )
 
         project.out_path = str(final_path)
         project.status = "done"

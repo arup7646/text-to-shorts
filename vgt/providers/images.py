@@ -88,6 +88,21 @@ class SDWebUIImages(BaseImageProvider):
         return out_path
 
 
+def openai_image_size(model: str, width: int, height: int) -> str:
+    """Pick a size accepted by the configured OpenAI image model."""
+    model = str(model or "").lower()
+    if model.startswith("dall-e-3"):
+        return "1024x1792" if height >= width else "1792x1024"
+    if model.startswith("dall-e-2"):
+        return "1024x1024"
+    # gpt-image-1 and compatible endpoints accept these three sizes only.
+    if height > width * 1.1:
+        return "1024x1536"
+    if width > height * 1.1:
+        return "1536x1024"
+    return "1024x1024"
+
+
 class OpenAIImages(BaseImageProvider):
     """OpenAI images API (gpt-image-1 / dall-e-3)."""
 
@@ -103,9 +118,7 @@ class OpenAIImages(BaseImageProvider):
         base = (self.cfg.get("base_url") or "https://api.openai.com/v1").rstrip("/")
         model = self.cfg.get("model") or "gpt-image-1"
         width, height = self._size(preset)
-        size = f"{width}x{height}"
-        if model == "dall-e-3":
-            size = "1024x1792" if height >= width else "1792x1024"
+        size = openai_image_size(model, width, height)
         body = {"model": model, "prompt": prompt, "n": 1, "size": size}
         if model == "dall-e-3":
             body["response_format"] = "b64_json"
@@ -128,6 +141,91 @@ class OpenAIImages(BaseImageProvider):
                 fh.write(media.content)
         else:
             raise ProviderError("images response contained no data")
+        return out_path
+
+
+def nvidia_image_size(width: int, height: int, max_pixels: int = 1_062_400) -> tuple[int, int]:
+    """Fit the requested image into the NVIDIA NIM hosted pixel budget.
+
+    Hosted FLUX endpoints cap total pixels (1,062,400 at the time of writing)
+    and expect dimensions on a 16-pixel grid. Scale the aspect ratio down and
+    floor to the grid so portrait prompts still come back tall.
+    """
+    width = max(16, int(width))
+    height = max(16, int(height))
+    if width * height > max_pixels:
+        scale = (max_pixels / float(width * height)) ** 0.5
+        width = max(256, int(width * scale) // 16 * 16)
+        height = max(256, int(height * scale) // 16 * 16)
+    return width, height
+
+
+class NvidiaImages(BaseImageProvider):
+    """NVIDIA NIM hosted image generation (FLUX Klein endpoints).
+
+    Request schema is the NIM visual-genai one: POST /v1/genai/<model> with
+    prompt/width/height/steps/cfg_scale and a JPEG returned base64-encoded in
+    artifacts[0].base64. Sizes are fitted to the hosted pixel cap, and the
+    per-model step/CFG bounds are clamped to what the endpoint accepts.
+    """
+
+    name = "nvidia"
+    max_pixels = 1_062_400
+
+    def generate(self, prompt: str, preset, out_path: str) -> str:
+        requests = _requests()
+        key_env = self.cfg.get("api_key_env") or "NVIDIA_API_KEY"
+        api_key = os.environ.get(key_env, "").strip()
+        if not api_key:
+            raise ProviderError(f"missing API key: set {key_env}")
+        base = (
+            self.cfg.get("base_url") or "https://ai.api.nvidia.com/v1/genai"
+        ).rstrip("/")
+        model = (self.cfg.get("model") or "black-forest-labs/flux.2-klein-4b").strip()
+        width, height = self._size(preset)
+        width, height = nvidia_image_size(width, height, self.max_pixels)
+
+        steps = int(self.cfg.get("steps") or preset.steps or 4)
+        cfg_scale = float(
+            self.cfg.get("cfg_scale")
+            if self.cfg.get("cfg_scale") is not None
+            else preset.cfg_scale
+        )
+        model_lower = model.lower()
+        if "flux.2-klein" in model_lower:
+            steps = min(steps, 4)
+            cfg_scale = min(cfg_scale, 1.0)
+        elif "flux-3-image-klein" in model_lower:
+            cfg_scale = max(cfg_scale, 1.01)
+
+        payload = {
+            "prompt": prompt,
+            "width": width,
+            "height": height,
+            "steps": max(1, steps),
+            "cfg_scale": cfg_scale,
+        }
+        response = requests.post(
+            f"{base}/{model.lstrip('/')}",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=float(self.cfg.get("timeout", 180)),
+        )
+        if response.status_code >= 400:
+            raise ProviderError(f"nvidia HTTP {response.status_code}: {response.text[:300]}")
+        body = response.json()
+        artifacts = body.get("artifacts") or []
+        if not artifacts:
+            raise ProviderError(f"nvidia returned no image: {str(body)[:300]}")
+        artifact = artifacts[0] or {}
+        finish = artifact.get("finishReason")
+        if finish and str(finish).upper() != "SUCCESS":
+            raise ProviderError(f"nvidia image generation failed: {finish}")
+        encoded = artifact.get("base64")
+        if not encoded:
+            raise ProviderError("nvidia response contained no image data")
+        with open(out_path, "wb") as fh:
+            fh.write(base64.b64decode(encoded))
         return out_path
 
 
@@ -186,4 +284,5 @@ class ReplicateImages(BaseImageProvider):
 register("images", "stub", StubImages)
 register("images", "sdwebui", SDWebUIImages)
 register("images", "openai", OpenAIImages)
+register("images", "nvidia", NvidiaImages)
 register("images", "replicate", ReplicateImages)

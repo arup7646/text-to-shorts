@@ -27,11 +27,14 @@
   stills and synthesised narration mean no accounts, keys or network on the
   first run.
 - **Bring your own backends.** OpenAI-compatible chat, Stable Diffusion WebUI,
-  OpenAI Images, Replicate, ElevenLabs, Piper and espeak are all one config
-  block away.
-- **Built to automate.** A drop-folder watch mode, `--json` output, a SQLite
-  library and content-addressed caching make it safe to run from cron or
-  systemd.
+  OpenAI Images, NVIDIA NIM, Replicate, ElevenLabs, Piper and espeak are all
+  one config block away.
+- **Built to automate.** A drop-folder watch mode, a daily GitHub Actions
+  cartoon pipeline, `--json` output, a SQLite library and content-addressed
+  caching make it safe to run from cron or systemd.
+- **Shorts-safe pacing.** `--max-duration` / `project.max_duration` fits the
+  final MP4 under a hard limit by gently speeding narration up when needed —
+  never by cutting a sentence.
 - **Portable presets.** Styles round-trip as YAML or as the camelCase `sdData`
   JSON used by hosted generators, and the full transition catalogue is mapped
   to ffmpeg.
@@ -118,7 +121,8 @@ directory records the hashes and lets an interrupted run resume.
 [`examples/config.yaml`](examples/config.yaml) for the full reference.
 
 ```yaml
-project:   { out_dir: out, work_dir: .vgt, fps: 30, width: 1080, height: 1920, workers: 2 }
+project:   { out_dir: out, work_dir: .vgt, fps: 30, width: 1080, height: 1920,
+             workers: 2, max_duration: null, max_audio_speed: 2.0 }
 script:    { provider: stub, scenes: 4, max_chars_per_scene: 170 }
 images:    { provider: stub }
 tts:       { provider: stub, stability: 0.5, similarity_boost: 0.75, volume: 1.0 }
@@ -126,8 +130,14 @@ captions:  { enabled: true, size: 54, y: 0.78, max_chars: 34 }
 title:     { enabled: true, size: 64, x: 0.5, y: 0.10 }
 music:     { path: null, volume: 0.12, voice_volume: 1.0 }
 transitions: { type: fade, duration: 0.35 }
-render:    { crf: 20, preset: veryfast }
+render:    { crf: 20, preset: veryfast, scene_padding: 0.35, min_scene_duration: 1.2 }
 ```
+
+`project.max_duration` caps the final MP4 (for example `59.5` for a YouTube
+Short). If the narration would overshoot, the pipeline applies a small
+`atempo` speed-up to every narration track — complete sentences are preserved,
+never trimmed mid-sentence — and fails clearly if the script is too long even
+at `max_audio_speed`.
 
 ### Providers
 
@@ -138,6 +148,7 @@ render:    { crf: 20, preset: veryfast }
 | images | `stub` | procedural PNG art, no dependencies |
 | images | `sdwebui` | Automatic1111 / Forge / SD.Next `/sdapi/v1/txt2img` |
 | images | `openai` | `gpt-image-1` / `dall-e-3` |
+| images | `nvidia` | NVIDIA NIM hosted FLUX Klein (`POST /v1/genai/<model>`) |
 | images | `replicate` | any Replicate model version that takes prompt/width/height |
 | tts | `stub` | synthesised babble with realistic timing |
 | tts | `elevenlabs` | `xi-api-key` streaming endpoint |
@@ -184,7 +195,8 @@ camera_motion_strength: 1.0
 
 `vgt run story.txt --style cinematic` resolves the name against `styles/`,
 then `examples/styles/`. Pass a path to use a file anywhere. `vgt styles`
-lists what is available.
+lists what is available; the bundled presets are `anime`, `cartoon`,
+`cinematic` and `documentary`.
 
 The same preset also round-trips through the camelCase `sdData` object used by
 the hosted app, so exported presets can be imported without hand-editing:
@@ -200,6 +212,59 @@ Transition names are normalised, so `WipeLeft`, `wipe_left`, `wipeleft` and
 `ZoomInBottomLeft` all resolve; unknown names fall back to `fade`.
 
 ## Automation
+
+### Daily 60-second cartoon short (GitHub Actions)
+
+[`scripts/daily_short.py`](scripts/daily_short.py) is a complete daily
+producer built on top of `vgt run`:
+
+1. picks a fresh funny cartoon premise from a curated bank of 200+ premises
+   while avoiding anything recorded in `.github/state/topics.json` within the
+   last `--repeat-after-days` (default 180),
+2. writes a 120–150 word narration with an OpenAI-compatible chat model when
+   `OPENAI_API_KEY` or `NVIDIA_API_KEY` is available, or a deterministic
+   offline template otherwise,
+3. renders it with the `cartoon` style (`vgt/styles/cartoon.yaml`) and the
+   `59.5s` duration budget from `config/daily.yaml`,
+4. writes `out/<slug>.mp4`, `out/<slug>.json`, and `out/latest.json` (the
+   sidecar metadata is the contract for a future `upload_youtube.py`),
+5. records the successful topic in `.github/state/topics.json`.
+
+Providers are selected automatically from what is available:
+
+| Secret / tool | Effect |
+|---|---|
+| `OPENAI_API_KEY` | LLM script + `images.provider: openai` (`gpt-image-1`) |
+| `NVIDIA_API_KEY` | NVIDIA NIM script (`qwen/qwen4-35b-a3b`) + images (`black-forest-labs/flux.2-klein-4b`) when OpenAI is absent |
+| `ELEVENLABS_API_KEY` | `tts.provider: elevenlabs` |
+| `REPLICATE_API_TOKEN` + `REPLICATE_VERSION` | Replicate images when OpenAI/NVIDIA are absent |
+| `espeak-ng` on PATH | free local narration fallback |
+| nothing | full offline stub render (perfect for dry runs) |
+
+Optional repository variables override provider models/endpoints:
+`OPENAI_BASE_URL`, `OPENAI_SCRIPT_MODEL`, `OPENAI_IMAGE_MODEL`,
+`NVIDIA_SCRIPT_BASE_URL`, `NVIDIA_SCRIPT_MODEL`, `NVIDIA_IMAGE_BASE_URL`,
+`NVIDIA_IMAGE_MODEL`, `REPLICATE_VERSION`, `ELEVENLABS_VOICE_ID`.
+
+[`.github/workflows/daily-short.yml`](.github/workflows/daily-short.yml) runs
+daily at 14:17 UTC and supports manual dispatch with optional `topic`, `style`
+and `dry_run` inputs. It installs ffmpeg, fonts and espeak, runs `vgt doctor`
+and `pytest`, renders, uploads the MP4 + JSON as an artifact, then commits the
+updated topic state back to the default branch. To use the real providers, add
+the secrets under **Settings → Secrets and variables → Actions**; keys are
+only injected via environment variables and never written to files or logs.
+
+```bash
+# same flow locally, offline, without touching the committed state
+python -m scripts.daily_short --llm offline --dry-run \
+  --topic "a penguin who tries to sell ice to a snowman" \
+  --state-file /tmp/topics.json
+```
+
+The YouTube upload step is intentionally not enabled yet. Once
+`scripts/upload_youtube.py` is added, point it at `out/latest.json` and
+uncomment the final step in the workflow (gated by the
+`YOUTUBE_UPLOAD_ENABLED` repository variable).
 
 ### Drop-folder watch mode
 
@@ -294,16 +359,22 @@ vgt/
   cli.py            run / watch / list / styles / transitions / import-export / doctor
   config.py         defaults + YAML merge
   models.py         StylePreset, Scene, Project
-  pipeline.py       staged orchestration, caching, resume
-  render.py         Ken Burns, captions, xfade/acrossfade, music
+  pipeline.py       staged orchestration, caching, resume, duration budget
+  render.py         Ken Burns, captions, xfade/acrossfade, tempo fit, music
   ffmpeg_tools.py   binary discovery, probing, subprocess
   png.py            zero-dependency PNG writer / placeholder art
   library.py        sqlite project table
   providers/
     base.py         registry
     llm.py          stub + OpenAI-compatible
-    images.py       stub + sdwebui + openai + replicate
+    images.py       stub + sdwebui + openai + nvidia + replicate
     tts.py          stub + elevenlabs + piper + espeak
+  styles/           anime, cartoon, cinematic, documentary
+scripts/
+  daily_short.py    daily topic -> script -> vgt render -> metadata + state
+  topics.py         curated funny cartoon topic bank
+config/
+  daily.yaml        automation defaults (cartoon, 59.5s cap)
 examples/
   config.yaml, script.txt, styles/*.yaml
 docs/

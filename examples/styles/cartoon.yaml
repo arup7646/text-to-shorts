@@ -1,0 +1,20 @@
+name: cartoon
+# Leave model blank to use the backend's current checkpoint. For SD WebUI,
+# a 2D/anime-friendly checkpoint (for example anything-v5) works well.
+model: ""
+prompt: >-
+  2D cartoon illustration, flat vibrant colors, bold clean outlines, cel shaded,
+  expressive exaggerated characters, playful comedic staging, simple readable
+  background, animation still, high detail, no text
+negative_prompt: >-
+  photorealistic, realistic photo, 3d render, cgi, text, watermark, logo,
+  signature, blurry, low quality, deformed, extra limbs, extra fingers, bad anatomy
+steps: 28
+cfg_scale: 7.0
+seed: -1
+width: 1024
+height: 1536
+lora: []
+ken_burns: true
+camera_motion: zoom_in
+camera_motion_strength: 0.7

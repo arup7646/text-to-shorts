@@ -72,8 +72,8 @@ def fallback_visual(text: str) -> str:
     kws = keywords(text)
     core = ", ".join(kws) if kws else "an atmospheric landscape"
     return (
-        f"cinematic vertical shot of {core}, dramatic natural light, "
-        "shallow depth of field, high detail, no text"
+        f"vertical story illustration of {core}, clear focal point, "
+        "expressive composition, high detail, no text"
     )
 
 

@@ -1,0 +1,139 @@
+name: daily-short
+
+on:
+  schedule:
+    # 14:17 UTC every day (off the top of the hour to reduce scheduler delay).
+    - cron: "17 14 * * *"
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional topic premise. Leave blank to pick a fresh one."
+        required: false
+        default: ""
+        type: string
+      style:
+        description: "vgt style preset"
+        required: false
+        default: cartoon
+        type: choice
+        options:
+          - cartoon
+          - anime
+          - cinematic
+          - documentary
+      dry_run:
+        description: "Generate and validate the script only; skip rendering and state updates"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-short
+  cancel-in-progress: false
+
+jobs:
+  daily-short:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ffmpeg fonts-dejavu-core espeak-ng
+
+      - name: Install package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e '.[dev,http]'
+
+      - name: Environment check
+        run: vgt doctor
+
+      - name: Tests
+        run: pytest -q
+
+      - name: Generate daily short
+        id: generate
+        env:
+          # Secrets are injected as environment variables only. Never put
+          # ${{ secrets.* }} directly into a shell command or log.
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
+          # Optional repository variables for model/endpoint overrides.
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL }}
+          OPENAI_SCRIPT_MODEL: ${{ vars.OPENAI_SCRIPT_MODEL }}
+          OPENAI_IMAGE_MODEL: ${{ vars.OPENAI_IMAGE_MODEL }}
+          NVIDIA_SCRIPT_BASE_URL: ${{ vars.NVIDIA_SCRIPT_BASE_URL }}
+          NVIDIA_SCRIPT_MODEL: ${{ vars.NVIDIA_SCRIPT_MODEL }}
+          NVIDIA_IMAGE_BASE_URL: ${{ vars.NVIDIA_IMAGE_BASE_URL }}
+          NVIDIA_IMAGE_MODEL: ${{ vars.NVIDIA_IMAGE_MODEL }}
+          REPLICATE_VERSION: ${{ vars.REPLICATE_VERSION }}
+          ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
+          # Dispatch inputs are passed through env, never interpolated into run.
+          INPUT_TOPIC: ${{ github.event.inputs.topic }}
+          INPUT_STYLE: ${{ github.event.inputs.style }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          style="${INPUT_STYLE:-cartoon}"
+          args=(--style "$style" --config config/daily.yaml)
+          if [[ -n "${INPUT_TOPIC:-}" ]]; then
+            args+=(--topic "$INPUT_TOPIC")
+          fi
+          if [[ "${INPUT_DRY_RUN:-false}" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          python -m scripts.daily_short "${args[@]}"
+
+      - name: Upload video artifact
+        if: ${{ github.event.inputs.dry_run != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-short-${{ github.run_id }}
+          path: |
+            out/*.mp4
+            out/*.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Commit topic state
+        if: >-
+          ${{ success()
+              && github.event.inputs.dry_run != 'true'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$(git status --porcelain .github/state/topics.json)" ]]; then
+            echo "Topic state unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/state/topics.json
+          git commit -m "chore(state): record daily topic $(date -u +%F)"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      # Future step: once scripts/upload_youtube.py and OAuth secrets exist,
+      # enable the repository variable YOUTUBE_UPLOAD_ENABLED and uncomment:
+      #
+      # - name: Upload to YouTube Shorts
+      #   if: ${{ vars.YOUTUBE_UPLOAD_ENABLED == 'true' }}
+      #   run: python scripts/upload_youtube.py --metadata out/latest.json

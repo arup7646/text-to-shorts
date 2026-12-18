@@ -99,7 +99,9 @@ class ElevenLabsTTS(BaseTTS):
             raise ProviderError(
                 f"missing API key: set {self.cfg.get('api_key_env') or 'ELEVENLABS_API_KEY'}"
             )
-        voice = str(self.cfg.get("voice") or "21m00Tcm4TlvDq8ikWAM")
+        voice = str(self.cfg.get("voice") or "")
+        if not voice or voice == "default":
+            voice = "21m00Tcm4TlvDq8ikWAM"
         model = self.cfg.get("model") or "eleven_multilingual_v2"
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice}"
         response = requests.post(
@@ -169,8 +171,11 @@ class EspeakTTS(BaseTTS):
         else:
             raise ProviderError("espeak-ng/espeak not found on PATH")
         speed = int(float(self.cfg.get("speed", 1.0)) * 165)
+        voice = self.cfg.get("voice") or "en-us"
+        if voice == "default":
+            voice = "en-us"
         proc = subprocess.run(
-            [binary, "-w", out_path, "-s", str(speed), "-v", self.cfg.get("voice") or "en-us", text],
+            [binary, "-w", out_path, "-s", str(speed), "-v", voice, text],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

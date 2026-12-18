@@ -12,6 +12,8 @@ project:
   workers: 2            # parallel image / TTS requests
   cache: true
   keep_intermediate: true
+  max_duration: null    # e.g. 59.5 for a Short; speeds narration slightly if needed
+  max_audio_speed: 2.0  # upper bound for automatic atempo speed-up
 
 style:
   name: default
@@ -80,3 +82,5 @@ render:
   crf: 20
   preset: veryfast
   audio_bitrate: 192k
+  scene_padding: 0.35    # tail room after narration in each clip
+  min_scene_duration: 1.2

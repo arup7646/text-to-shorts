@@ -68,6 +68,8 @@ def _apply_overrides(cfg: Config, args: argparse.Namespace) -> None:
         cfg.data.setdefault("style", {})["camera_motion"] = motion
     if getattr(args, "seed", None) is not None:
         cfg.data.setdefault("style", {})["seed"] = int(args.seed)
+    if getattr(args, "max_duration", None) is not None:
+        cfg.data.setdefault("project", {})["max_duration"] = float(args.max_duration)
 
 
 def _make_logger(quiet: bool, json_mode: bool):
@@ -306,6 +308,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--transition", help="scene transition (app or ffmpeg name)")
     run.add_argument("--motion", help="camera motion: " + ", ".join(MOTIONS))
     run.add_argument("--seed", type=int, help="diffusion seed (-1 = random)")
+    run.add_argument(
+        "--max-duration",
+        type=float,
+        help="maximum final duration in seconds; narration is gently sped up if needed",
+    )
     run.set_defaults(func=cmd_run)
 
     watch = sub.add_parser("watch", help="watch a folder and render every new script")
@@ -327,6 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     watch.add_argument("--transition")
     watch.add_argument("--motion")
     watch.add_argument("--seed", type=int)
+    watch.add_argument("--max-duration", type=float)
     watch.set_defaults(func=cmd_watch)
 
     lst = sub.add_parser("list", help="list rendered projects")
