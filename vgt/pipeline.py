@@ -47,6 +47,8 @@ def _retry(fn: Callable[[], Any], attempts: int = 3, delay: float = 1.5):
             return fn()
         except Exception as exc:  # pragma: no cover - provider specific
             last = exc
+            if getattr(exc, "retryable", True) is False:
+                raise
             if i < attempts - 1:
                 time.sleep(delay * (i + 1))
     raise last  # type: ignore[misc]

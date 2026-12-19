@@ -268,12 +268,13 @@ def test_nvidia_image_provider_request_and_payload(tmp_path, monkeypatch):
     assert (body["width"], body["height"]) == (832, 1248)
 
 
-def test_pollinations_image_provider_request(tmp_path, monkeypatch):
+def test_pollinations_classic_provider_request(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from vgt.providers import images as image_providers
 
     monkeypatch.setattr(image_providers, "_POLLINATIONS_NEXT", 0.0)
+    monkeypatch.delenv("POLLINATIONS_API_KEY", raising=False)
 
     class FakeResponse:
         status_code = 200
@@ -303,9 +304,154 @@ def test_pollinations_image_provider_request(tmp_path, monkeypatch):
     assert url.startswith("https://image.pollinations.ai/prompt/")
     assert params["width"] == 832 and params["height"] == 1248
     assert params["seed"] == 42
-    assert params["model"] == "flux"
+    assert "model" not in params  # classic serves sana and refuses unknown models
     assert out.read_bytes() == FakeResponse.content
     assert trims == [str(out)]
+
+
+def test_pollinations_keyed_provider_request(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from vgt.providers import images as image_providers
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+        content = b"keyed-jpeg" * 200
+        text = ""
+
+    class FakeRequests:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, params=None, timeout=None, headers=None):
+            self.calls.append((url, params, headers))
+            return FakeResponse()
+
+    fake = FakeRequests()
+    monkeypatch.setattr(image_providers, "_requests", lambda: fake)
+    trims = []
+    monkeypatch.setattr(
+        image_providers, "_trim_pollinations_branding", lambda path: trims.append(path)
+    )
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "sk-test")
+    monkeypatch.setenv("POLLINATIONS_IMAGE_MODEL", "black-forest-labs/flux.1-schnell")
+    provider = image_providers.PollinationsImages({"model": "flux"})
+    preset = SimpleNamespace(width=832, height=1248, seed=7)
+    out = tmp_path / "keyed.jpg"
+    provider.generate("a cartoon cat", preset, str(out))
+    url, params, headers = fake.calls[0]
+    assert url.startswith("https://gen.pollinations.ai/image/")
+    assert headers["Authorization"] == "Bearer sk-test"
+    assert params["model"] == "black-forest-labs/flux.1-schnell"
+    assert params["width"] == 832 and params["height"] == 1248 and params["seed"] == 7
+    assert out.read_bytes() == FakeResponse.content
+    assert trims == []  # keyed images carry no wordmark
+
+
+def test_pollinations_classic_retries_free_limit(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from vgt.providers import images as image_providers
+
+    monkeypatch.setattr(image_providers, "_POLLINATIONS_NEXT", 0.0)
+    monkeypatch.delenv("POLLINATIONS_API_KEY", raising=False)
+    monkeypatch.setattr(image_providers, "_trim_pollinations_branding", lambda path: None)
+
+    class Limited:
+        status_code = 402
+        headers = {"content-type": "application/json", "retry-after": "0"}
+        content = b""
+        text = ""
+
+        def json(self):
+            return {
+                "status": 402,
+                "error": {
+                    "code": "FREE_LIMIT",
+                    "message": "Free limit reached: 1 image every 45 seconds per network.",
+                },
+            }
+
+    class Ok:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+        content = b"after-wait" * 200
+        text = ""
+
+    class FakeRequests:
+        def __init__(self):
+            self.calls = 0
+
+        def get(self, url, params=None, timeout=None):
+            self.calls += 1
+            return Limited() if self.calls == 1 else Ok()
+
+    fake = FakeRequests()
+    monkeypatch.setattr(image_providers, "_requests", lambda: fake)
+    provider = image_providers.PollinationsImages({"min_interval": 0, "attempts": 2})
+    out = tmp_path / "retry.jpg"
+    provider.generate(
+        "a cartoon cat", SimpleNamespace(width=832, height=1248, seed=1), str(out)
+    )
+    assert fake.calls == 2
+    assert out.read_bytes() == Ok.content
+
+
+def test_pollinations_exhausted_free_limit_is_not_retryable(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+
+    from vgt.providers import images as image_providers
+    from vgt.providers.base import ProviderError
+
+    monkeypatch.setattr(image_providers, "_POLLINATIONS_NEXT", 0.0)
+    monkeypatch.delenv("POLLINATIONS_API_KEY", raising=False)
+
+    class Limited:
+        status_code = 402
+        headers = {"retry-after": "0"}
+        content = b""
+        text = '{"status":402,"error":{"code":"FREE_LIMIT","message":"Free limit reached"}}'
+
+        def json(self):
+            return {
+                "status": 402,
+                "error": {"code": "FREE_LIMIT", "message": "Free limit reached"},
+            }
+
+    class FakeRequests:
+        def get(self, url, params=None, timeout=None):
+            return Limited()
+
+    monkeypatch.setattr(image_providers, "_requests", lambda: FakeRequests())
+    provider = image_providers.PollinationsImages({"min_interval": 0, "attempts": 1})
+    with pytest.raises(ProviderError) as excinfo:
+        provider.generate(
+            "a cartoon cat",
+            SimpleNamespace(width=832, height=1248, seed=1),
+            str(tmp_path / "x.jpg"),
+        )
+    assert "FREE_LIMIT" in str(excinfo.value)
+    assert excinfo.value.retryable is False
+
+
+def test_retry_skips_non_retryable_provider_error():
+    import pytest
+
+    from vgt import pipeline
+    from vgt.providers.base import ProviderError
+
+    calls = []
+
+    def failing():
+        calls.append(1)
+        raise ProviderError("nope", retryable=False)
+
+    with pytest.raises(ProviderError):
+        pipeline._retry(failing, attempts=3, delay=0)
+    assert len(calls) == 1
 
 
 def test_nvidia_falls_back_to_pollinations_on_filter(tmp_path, monkeypatch):
@@ -346,6 +492,7 @@ def test_nvidia_falls_back_to_pollinations_on_filter(tmp_path, monkeypatch):
     fake = FakeRequests()
     monkeypatch.setattr(image_providers, "_requests", lambda: fake)
     monkeypatch.setattr(image_providers, "_trim_pollinations_branding", lambda path: None)
+    monkeypatch.delenv("POLLINATIONS_API_KEY", raising=False)
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
     provider = image_providers.NvidiaImages(
         {
@@ -405,6 +552,8 @@ def test_nvidia_provider_resolution_and_runtime_config(tmp_path, monkeypatch):
     for key in (
         "OPENAI_API_KEY",
         "NVIDIA_API_KEY",
+        "POLLINATIONS_API_KEY",
+        "POLLINATIONS_IMAGE_MODEL",
         "REPLICATE_API_TOKEN",
         "REPLICATE_VERSION",
         "NVIDIA_SCRIPT_MODEL",
@@ -454,6 +603,36 @@ def test_nvidia_provider_resolution_and_runtime_config(tmp_path, monkeypatch):
     assert cfg["images"]["model"] == "black-forest-labs/flux-3-image-klein"
     assert cfg["images"]["base_url"] == "https://example.test/v1/genai"
     assert "fallback" not in cfg["images"]
+
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.setenv("POLLINATIONS_API_KEY", "sk-test")
+    assert daily.resolve_image_provider("auto") == "pollinations"
+    cfg = daily.build_runtime_config(
+        base,
+        out_dir=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        max_duration=None,
+        image_provider="pollinations",
+        tts_provider="espeak",
+        image_model=None,
+        tts_voice=None,
+    )
+    assert cfg["images"]["provider"] == "pollinations"
+    assert cfg["images"]["model"] == "flux"
+    assert cfg["images"]["api_key_env"] == "POLLINATIONS_API_KEY"
+
+    monkeypatch.setenv("POLLINATIONS_IMAGE_MODEL", "flux.2-klein-4b")
+    cfg = daily.build_runtime_config(
+        base,
+        out_dir=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        max_duration=None,
+        image_provider="pollinations",
+        tts_provider="espeak",
+        image_model=None,
+        tts_voice=None,
+    )
+    assert cfg["images"]["model"] == "flux.2-klein-4b"
 
 
 def test_nvidia_script_provider_request(monkeypatch):

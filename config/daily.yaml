@@ -32,7 +32,7 @@ script:
   max_chars_per_scene: 170
 
 images:
-  provider: stub          # auto: openai -> nvidia -> replicate -> stub
+  provider: stub          # auto: openai -> nvidia -> pollinations -> replicate -> stub
   # Empty means the provider default. OpenAI uses https://api.openai.com/v1
   # unless OPENAI_BASE_URL is set; NVIDIA NIM defaults to
   # https://ai.api.nvidia.com/v1/genai; sdwebui needs a local server URL here.
@@ -42,6 +42,8 @@ images:
   timeout: 240
   # NVIDIA NIM rejects some ordinary prompts with CONTENT_FILTERED. daily_short
   # sets this to pollinations by default so a rejected scene still gets art.
+  # Pollinations uses gen.pollinations.ai when POLLINATIONS_API_KEY is set
+  # (no per-IP limit, no wordmark) and the free classic endpoint otherwise.
   fallback: null
 
 tts:

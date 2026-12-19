@@ -5,7 +5,9 @@ from typing import Any, Callable, Dict
 
 
 class ProviderError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 _REGISTRY: Dict[str, Dict[str, Callable[[Dict[str, Any]], Any]]] = {

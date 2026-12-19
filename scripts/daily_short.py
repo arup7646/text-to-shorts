@@ -583,6 +583,8 @@ def resolve_image_provider(requested: str) -> str:
         return "openai"
     if os.environ.get("NVIDIA_API_KEY"):
         return "nvidia"
+    if os.environ.get("POLLINATIONS_API_KEY"):
+        return "pollinations"
     if os.environ.get("REPLICATE_API_TOKEN") and os.environ.get("REPLICATE_VERSION"):
         return "replicate"
     return "stub"
@@ -646,6 +648,14 @@ def build_runtime_config(
             images.pop("fallback", None)
         else:
             images["fallback"] = fallback
+    elif image_provider == "pollinations":
+        images["model"] = (
+            image_model
+            or os.environ.get("POLLINATIONS_IMAGE_MODEL")
+            or "flux"
+        )
+        images["api_key_env"] = "POLLINATIONS_API_KEY"
+        images.pop("base_url", None)
     elif image_provider == "replicate":
         images["api_key_env"] = "REPLICATE_API_TOKEN"
         images["version"] = os.environ.get("REPLICATE_VERSION", "")
@@ -710,7 +720,9 @@ def run_vgt(
         text=True,
     )
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        err = (proc.stderr or "").strip()
+        out = (proc.stdout or "").strip()
+        detail = "\n".join(part for part in (err, out) if part)
         raise DailyShortError(f"vgt run failed ({proc.returncode}):\n{detail[-4000:]}")
     try:
         return json.loads(proc.stdout.strip())

@@ -200,35 +200,161 @@ def _trim_pollinations_branding(path: str, keep: float = 0.94) -> None:
             pass
 
 
-class PollinationsImages(BaseImageProvider):
-    """Free Pollinations classic image endpoint.
+def _pollinations_error(response) -> str:
+    """Summarise a Pollinations error body for logs and exception text."""
+    status = getattr(response, "status_code", "?")
+    code = ""
+    message = ""
+    try:
+        body = response.json()
+    except Exception:
+        body = None
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            code = str(err.get("code") or "")
+            message = str(err.get("message") or "")
+        elif err:
+            message = str(err)
+    if not message:
+        message = (getattr(response, "text", "") or "").strip()[:200]
+    parts = [f"HTTP {status}"]
+    if code:
+        parts.append(code)
+    if message:
+        parts.append(message)
+    return " ".join(parts)
 
-    No key and no account, but one request per IP at a time and a 45-second
-    gap between generations. Requests are serialised and spaced here so the
-    parallel pipeline never trips the limiter. Output is a JPEG branded with a
-    small wordmark in the bottom-right; the bottom strip is trimmed here.
+
+def _retry_after(response, default: float) -> float:
+    headers = getattr(response, "headers", None) or {}
+    raw = headers.get("retry-after")
+    if raw is None:
+        raw = headers.get("Retry-After")
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        return default
+
+
+class PollinationsImages(BaseImageProvider):
+    """Pollinations images: keyed generation when available, else classic free.
+
+    With a key in ``POLLINATIONS_API_KEY`` (or ``api_key_env``) requests go to
+    gen.pollinations.ai with ``Authorization: Bearer``: no per-IP limit, no
+    wordmark, choice of model (``POLLINATIONS_IMAGE_MODEL``, default ``flux``
+    = FLUX.1 schnell).
+
+    Without a key the free classic endpoint is used: it serves the ``sana``
+    model, scales to a 768x768 pixel area, burns in a wordmark (trimmed here)
+    and allows one image per 45 seconds per IP. Requests are serialised and
+    spaced under a lock, and HTTP 402 FREE_LIMIT responses are retried after
+    the server's Retry-After. Because the limit is per IP, shared IPs such as
+    CI runners are unreliable without a key.
     """
 
     name = "pollinations"
 
+    def _api_key(self) -> str:
+        env = self.cfg.get("api_key_env") or "POLLINATIONS_API_KEY"
+        return os.environ.get(env, "").strip()
+
+    @staticmethod
+    def _seed(prompt: str, preset) -> int:
+        seed = getattr(preset, "seed", None)
+        if seed is not None and int(seed) >= 0:
+            return int(seed)
+        return int(hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8], 16)
+
+    @staticmethod
+    def _write_image(response, out_path: str) -> None:
+        content_type = (response.headers.get("content-type") or "").lower()
+        content = response.content
+        if not content_type.startswith("image/") or len(content) < 1024:
+            raise ProviderError(
+                f"pollinations returned non-image data ({content_type or 'unknown'})",
+                retryable=False,
+            )
+        with open(out_path, "wb") as fh:
+            fh.write(content)
+
     def generate(self, prompt: str, preset, out_path: str) -> str:
         requests = _requests()
         width, height = self._size(preset)
-        seed = int(preset.seed) if preset.seed is not None and int(preset.seed) >= 0 else int(
-            hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8], 16
-        )
-        params = {
-            "width": width,
-            "height": height,
-            "model": self.cfg.get("model") or "flux",
-            "seed": seed,
-        }
-        base = (self.cfg.get("base_url") or "https://image.pollinations.ai/prompt").rstrip("/")
+        seed = self._seed(prompt, preset)
+        api_key = self._api_key()
+        if api_key:
+            return self._generate_keyed(
+                requests, api_key, prompt, width, height, seed, out_path
+            )
+        return self._generate_classic(requests, prompt, width, height, seed, out_path)
+
+    def _generate_keyed(
+        self,
+        requests,
+        api_key: str,
+        prompt: str,
+        width: int,
+        height: int,
+        seed: int,
+        out_path: str,
+    ) -> str:
+        base = (
+            self.cfg.get("keyed_base_url") or "https://gen.pollinations.ai/image"
+        ).rstrip("/")
         url = f"{base}/{quote(prompt, safe='')}"
+        model = (
+            os.environ.get("POLLINATIONS_IMAGE_MODEL")
+            or self.cfg.get("keyed_model")
+            or self.cfg.get("model")
+            or "flux"
+        ).strip()
+        params = {"width": width, "height": height, "seed": seed, "model": model}
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "text-to-shorts/0.2",
+            "Accept": "image/*",
+        }
+        timeout = float(self.cfg.get("timeout", 240))
+        attempts = max(1, int(self.cfg.get("attempts", 3)))
+        last_error = ""
+        for attempt in range(attempts):
+            response = requests.get(url, params=params, headers=headers, timeout=timeout)
+            if response.status_code == 200:
+                self._write_image(response, out_path)
+                return out_path
+            last_error = _pollinations_error(response)
+            if response.status_code == 401:
+                raise ProviderError(
+                    f"pollinations API key rejected ({last_error}); check POLLINATIONS_API_KEY",
+                    retryable=False,
+                )
+            if response.status_code in (429, 502, 503) and attempt < attempts - 1:
+                time.sleep(min(_retry_after(response, 10.0), 60.0))
+                continue
+            break
+        retryable = response.status_code in (429, 502, 503)
+        raise ProviderError(f"pollinations {last_error}", retryable=retryable)
+
+    def _generate_classic(
+        self,
+        requests,
+        prompt: str,
+        width: int,
+        height: int,
+        seed: int,
+        out_path: str,
+    ) -> str:
+        base = (
+            self.cfg.get("base_url") or "https://image.pollinations.ai/prompt"
+        ).rstrip("/")
+        url = f"{base}/{quote(prompt, safe='')}"
+        params = {"width": width, "height": height, "seed": seed}
         timeout = float(self.cfg.get("timeout", 240))
         min_interval = float(self.cfg.get("min_interval", 45.0))
+        attempts = max(1, int(self.cfg.get("attempts", 4)))
         last_error = ""
-        for _ in range(3):
+        for attempt in range(attempts):
             global _POLLINATIONS_NEXT
             with _POLLINATIONS_LOCK:
                 wait = _POLLINATIONS_NEXT - time.time()
@@ -236,26 +362,23 @@ class PollinationsImages(BaseImageProvider):
                     time.sleep(wait)
                 response = requests.get(url, params=params, timeout=timeout)
                 _POLLINATIONS_NEXT = time.time() + min_interval
-            if response.status_code == 402:
-                retry_after = float(response.headers.get("retry-after") or 45)
-                last_error = "rate limited (HTTP 402)"
-                time.sleep(min(retry_after + 1.0, 120.0))
+            if response.status_code == 200:
+                self._write_image(response, out_path)
+                _trim_pollinations_branding(out_path)
+                return out_path
+            last_error = _pollinations_error(response)
+            if response.status_code in (402, 429, 503) and attempt < attempts - 1:
+                default = 45.0 if response.status_code == 402 else 10.0
+                delay = _retry_after(response, default)
+                with _POLLINATIONS_LOCK:
+                    _POLLINATIONS_NEXT = max(_POLLINATIONS_NEXT, time.time() + delay)
                 continue
-            if response.status_code >= 400:
-                raise ProviderError(
-                    f"pollinations HTTP {response.status_code}: {response.text[:300]}"
-                )
-            content_type = (response.headers.get("content-type") or "").lower()
-            content = response.content
-            if not content_type.startswith("image/") or len(content) < 1024:
-                raise ProviderError(
-                    f"pollinations returned non-image data ({content_type or 'unknown'})"
-                )
-            with open(out_path, "wb") as fh:
-                fh.write(content)
-            _trim_pollinations_branding(out_path)
-            return out_path
-        raise ProviderError(f"pollinations {last_error or 'did not return an image'}")
+            break
+        retryable = response.status_code >= 500
+        raise ProviderError(
+            f"pollinations {last_error or 'did not return an image'}",
+            retryable=retryable,
+        )
 
 
 class NvidiaImages(BaseImageProvider):
@@ -284,8 +407,11 @@ class NvidiaImages(BaseImageProvider):
             fallback_cfg["base_url"] = (
                 cfg.get("fallback_base_url") or "https://image.pollinations.ai/prompt"
             )
+            fallback_cfg["keyed_base_url"] = (
+                cfg.get("fallback_keyed_base_url") or "https://gen.pollinations.ai/image"
+            )
             fallback_cfg["model"] = cfg.get("fallback_model") or "flux"
-            fallback_cfg.pop("api_key_env", None)
+            fallback_cfg["api_key_env"] = "POLLINATIONS_API_KEY"
             self._fallback = PollinationsImages(fallback_cfg)
         self._nvidia_disabled = False
 
@@ -352,7 +478,10 @@ class NvidiaImages(BaseImageProvider):
         artifact = artifacts[0] or {}
         finish = artifact.get("finishReason")
         if finish and str(finish).upper() != "SUCCESS":
-            raise ProviderError(f"nvidia image generation failed: {finish}")
+            raise ProviderError(
+                f"nvidia image generation failed: {finish}",
+                retryable=str(finish).upper() != "CONTENT_FILTERED",
+            )
         encoded = artifact.get("base64")
         if not encoded:
             raise ProviderError("nvidia response contained no image data")
