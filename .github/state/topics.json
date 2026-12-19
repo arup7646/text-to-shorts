@@ -1,4 +1,14 @@
 {
   "version": 1,
-  "topics": []
+  "topics": [
+    {
+      "date": "2026-12-19",
+      "topic": "a robot who enters a baking contest with a wrench",
+      "slug": "20261219-a-robot-who-enters-a-baking",
+      "title": "Robot's Baking Contest Blunder",
+      "style": "cartoon",
+      "video": "out/20261219-a-robot-who-enters-a-baking.mp4"
+    }
+  ],
+  "updated_at": "2026-12-19T09:12:43+00:00"
 }
