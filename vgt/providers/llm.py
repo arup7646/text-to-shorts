@@ -16,6 +16,13 @@ STOPWORDS = {
     "not", "no", "so", "very", "just", "can", "will", "would", "could", "should",
     "have", "has", "had", "do", "does", "did", "about", "into", "over", "under",
     "there", "here", "when", "while", "how", "why", "what", "who", "which",
+    # narration filler that produces word-salad image prompts
+    "first", "second", "third", "fourth", "fifth", "next", "finally",
+    "immediately", "suddenly", "actually", "absolutely", "basically",
+    "literally", "probably", "maybe", "really", "still", "already", "again",
+    "somehow", "anyway", "everything", "everybody", "everyone", "someone",
+    "somebody", "something", "nothing", "nobody", "anyone", "anything",
+    "okay", "well",
 }
 
 SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
@@ -168,6 +175,16 @@ def _parse_json_blob(text: str) -> Dict[str, Any]:
     raise ProviderError("LLM response was not valid JSON")
 
 
+def _same_words(script: str, result: Dict[str, Any]) -> bool:
+    """True when scene texts preserve the narration word-for-word."""
+    wanted = re.findall(r"[a-z0-9']+", script.lower())
+    got = re.findall(
+        r"[a-z0-9']+",
+        " ".join(str(s.get("text", "")) for s in result.get("scenes") or []).lower(),
+    )
+    return wanted == got
+
+
 class OpenAILLM:
     """Any OpenAI-compatible chat completions endpoint."""
 
@@ -181,6 +198,17 @@ class OpenAILLM:
         self.system_prompt = cfg.get("system_prompt") or ""
 
     def generate(self, script: str, *, scenes: int = 4, max_chars: int = 170) -> Dict[str, Any]:
+        try:
+            result = self._generate_remote(script, scenes=scenes, max_chars=max_chars)
+            if self.cfg.get("preserve_text") and not _same_words(script, result):
+                raise ProviderError("LLM altered the narration while splitting scenes")
+            return result
+        except Exception:
+            if self.cfg.get("fallback") in (True, "stub"):
+                return StubLLM(self.cfg).generate(script, scenes=scenes, max_chars=max_chars)
+            raise
+
+    def _generate_remote(self, script: str, *, scenes: int = 4, max_chars: int = 170) -> Dict[str, Any]:
         if not self.api_key:
             raise ProviderError(
                 f"missing API key: set {self.cfg.get('api_key_env') or 'OPENAI_API_KEY'}"
@@ -191,9 +219,14 @@ class OpenAILLM:
             raise ProviderError("install the http extra: pip install 'text-to-shorts[http]'") from exc
 
         system = self.system_prompt or (
-            "You write narration for a vertical short video. Return strict JSON: "
+            "You split finished narration into scenes for a vertical short video. "
+            "Keep the spoken narration verbatim and in order: do not rewrite, add "
+            "or remove words. Return strict JSON: "
             '{"title": str, "scenes": [{"text": str, "image_prompt": str, '
             '"motion": str, "transition": str, "effect": str, "keyword": str}]}. '
+            "image_prompt describes one concrete visual moment for an image model "
+            "(subject, action, setting, mood, art direction) and must never ask "
+            "for on-screen text, words, letters or captions. "
             "motion is one of zoom_in, zoom_out, pan_left, pan_right, pan_up, "
             "pan_down, none. transition is an ffmpeg xfade name such as fade, "
             "dissolve, wipeleft, zoomin. effect is one of warm, cool, mono, "
@@ -202,24 +235,32 @@ class OpenAILLM:
         )
         user = (
             f"Split this script into exactly {scenes} scenes.\n"
-            f"Keep each scene's spoken text under {max_chars} characters.\n\n"
+            f"Keep each scene's spoken text under {max_chars} characters.\n"
+            "Preserve the narration text verbatim and in order.\n\n"
             f"SCRIPT:\n{script}"
         )
+        payload = {
+            "model": self.model,
+            "temperature": float(self.cfg.get("temperature", 0.7)),
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        extra_body = self.cfg.get("extra_body")
+        if isinstance(extra_body, dict):
+            payload.update(extra_body)
+        template_kwargs = self.cfg.get("chat_template_kwargs")
+        if isinstance(template_kwargs, dict):
+            payload["chat_template_kwargs"] = template_kwargs
         response = requests.post(
             f"{self.base_url}/chat/completions",
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
             },
-            json={
-                "model": self.model,
-                "temperature": float(self.cfg.get("temperature", 0.7)),
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            },
+            json=payload,
             timeout=float(self.cfg.get("timeout", 120)),
         )
         if response.status_code >= 400:

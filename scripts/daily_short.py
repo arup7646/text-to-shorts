@@ -611,6 +611,8 @@ def build_runtime_config(
     image_model: Optional[str],
     tts_voice: Optional[str],
     title_text: Optional[str] = None,
+    llm_mode: str = "offline",
+    script_model: Optional[str] = None,
 ) -> Dict[str, Any]:
     cfg = copy.deepcopy(base or {})
     project = cfg.setdefault("project", {})
@@ -619,10 +621,24 @@ def build_runtime_config(
     if max_duration is not None:
         project["max_duration"] = float(max_duration)
 
-    # The narration has already been written and length-checked. Let vgt's
-    # deterministic splitter assign sentences to scenes (one LLM call total).
+    # The narration has already been written and length-checked. When an LLM is
+    # available, let it split the script and write real visual prompts (one
+    # call); otherwise the deterministic stub splitter is used. The stub is
+    # also the fallback if the LLM call/parse fails or alters the narration.
     script = cfg.setdefault("script", {})
     script["provider"] = "stub"
+    script.pop("preserve_text", None)
+    if llm_mode in ("openai", "nvidia"):
+        key_env, base = _script_endpoint(llm_mode)
+        chosen = _script_model(script_model, llm_mode)
+        script["provider"] = "openai"
+        script["api_key_env"] = key_env
+        script["base_url"] = base.rstrip("/")
+        script["model"] = chosen
+        script["fallback"] = "stub"
+        script["preserve_text"] = True
+        if "qwen" in chosen.lower():
+            script["chat_template_kwargs"] = {"enable_thinking": False}
 
     images = cfg.setdefault("images", {})
     images["provider"] = image_provider
@@ -904,6 +920,8 @@ def run(args: argparse.Namespace) -> int:
         image_model=args.image_model,
         tts_voice=args.tts_voice,
         title_text=generated["title"],
+        llm_mode=llm_mode,
+        script_model=args.script_model,
     )
     work_dir.mkdir(parents=True, exist_ok=True)
     cfg_path = work_dir / f".daily-{name}.config.yaml"

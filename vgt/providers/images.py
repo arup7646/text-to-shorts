@@ -214,6 +214,17 @@ def _pollinations_error(response) -> str:
         if isinstance(err, dict):
             code = str(err.get("code") or "")
             message = str(err.get("message") or "")
+            details = err.get("details")
+            if isinstance(details, dict):
+                field_errors = details.get("fieldErrors") or {}
+                if isinstance(field_errors, dict):
+                    parts = [
+                        f"{name}: {', '.join(str(v) for v in values)}"
+                        for name, values in field_errors.items()
+                        if values
+                    ]
+                    if parts:
+                        message = f"{message} ({'; '.join(parts)})" if message else "; ".join(parts)
         elif err:
             message = str(err)
     if not message:
@@ -261,10 +272,11 @@ class PollinationsImages(BaseImageProvider):
 
     @staticmethod
     def _seed(prompt: str, preset) -> int:
+        # Pollinations validates 0 <= seed <= 2147483647 (the 31-bit range).
         seed = getattr(preset, "seed", None)
         if seed is not None and int(seed) >= 0:
-            return int(seed)
-        return int(hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8], 16)
+            return min(int(seed), 2_147_483_647)
+        return int(hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8], 16) & 0x7FFFFFFF
 
     @staticmethod
     def _write_image(response, out_path: str) -> None:

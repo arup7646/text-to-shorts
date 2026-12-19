@@ -349,6 +349,53 @@ def test_pollinations_keyed_provider_request(tmp_path, monkeypatch):
     assert trims == []  # keyed images carry no wordmark
 
 
+def test_pollinations_seed_fits_api_range():
+    import hashlib
+    from types import SimpleNamespace
+
+    from vgt.providers import images as image_providers
+
+    prompt = None
+    for i in range(1, 100):
+        candidate = f"seed range probe {i}"
+        if int(hashlib.sha256(candidate.encode()).hexdigest()[:8], 16) > 2_147_483_647:
+            prompt = candidate
+            break
+    assert prompt is not None
+    seed = image_providers.PollinationsImages._seed(prompt, SimpleNamespace(seed=-1))
+    assert 0 <= seed <= 2_147_483_647
+    assert (
+        image_providers.PollinationsImages._seed(
+            "x", SimpleNamespace(seed=5_000_000_000)
+        )
+        == 2_147_483_647
+    )
+
+
+def test_pollinations_error_includes_field_errors():
+    from vgt.providers import images as image_providers
+
+    class Response:
+        status_code = 400
+        text = ""
+
+        def json(self):
+            return {
+                "error": {
+                    "code": "BAD_REQUEST",
+                    "message": "Query parameter validation failed",
+                    "details": {
+                        "fieldErrors": {
+                            "seed": ["Too big: expected number to be <=2147483647"]
+                        }
+                    },
+                }
+            }
+
+    text = image_providers._pollinations_error(Response())
+    assert "seed" in text and "2147483647" in text
+
+
 def test_pollinations_classic_retries_free_limit(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
@@ -829,3 +876,137 @@ def test_pipeline_enforces_max_duration(tmp_path):
         "A third sentence adds a ridiculous twist involving a vacuum cleaner and a missing sandwich.",
         "The final sentence promises a sequel that absolutely nobody asked for.",
     ]
+
+
+def test_runtime_config_uses_llm_splitter_when_available(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    base = yaml.safe_load((ROOT / "config" / "daily.yaml").read_text())
+    cfg = daily.build_runtime_config(
+        base,
+        out_dir=tmp_path / "out",
+        work_dir=tmp_path / "work",
+        max_duration=59.5,
+        image_provider="stub",
+        tts_provider="espeak",
+        image_model=None,
+        tts_voice=None,
+        llm_mode="nvidia",
+    )
+    script = cfg["script"]
+    assert script["provider"] == "openai"
+    assert script["api_key_env"] == "NVIDIA_API_KEY"
+    assert script["base_url"] == "https://integrate.api.nvidia.com/v1"
+    assert script["model"] == "qwen/qwen4-35b-a3b"
+    assert script["fallback"] == "stub"
+    assert script["preserve_text"] is True
+    assert script["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_llm_splitter_falls_back_to_stub_on_error(monkeypatch):
+    import requests
+
+    from vgt.providers.llm import OpenAILLM
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
+
+    class FailResponse:
+        status_code = 500
+        text = "boom"
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FailResponse())
+    llm = OpenAILLM(
+        {
+            "provider": "openai",
+            "base_url": "https://integrate.api.nvidia.com/v1",
+            "api_key_env": "NVIDIA_API_KEY",
+            "model": "qwen/qwen4-35b-a3b",
+            "fallback": "stub",
+        }
+    )
+    result = llm.generate("One short beat. Two short beat.", scenes=2, max_chars=100)
+    assert [s["text"] for s in result["scenes"]] == ["One short beat.", "Two short beat."]
+    assert all("no text" in s["image_prompt"] for s in result["scenes"])
+
+
+def test_llm_splitter_rejects_altered_narration(monkeypatch):
+    import requests
+
+    from vgt.providers.llm import OpenAILLM
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    content = json.dumps(
+        {
+            "title": "T",
+            "scenes": [
+                {"text": "A completely rewritten line.", "image_prompt": "a cat on a roof, no text"},
+                {"text": "Second line.", "image_prompt": "a dog in a park, no text"},
+            ],
+        }
+    )
+
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"choices": [{"message": {"content": content}}]}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResponse())
+    cfg = {
+        "provider": "openai",
+        "api_key_env": "OPENAI_API_KEY",
+        "model": "gpt-4o-mini",
+        "preserve_text": True,
+        "fallback": "stub",
+    }
+    result = OpenAILLM(cfg).generate("Original first line. Original second line.", scenes=2)
+    assert result["title"] == "Original first line"
+    assert " ".join(s["text"] for s in result["scenes"]) == (
+        "Original first line. Original second line."
+    )
+    assert all("no text" in s["image_prompt"] for s in result["scenes"])
+
+
+def test_llm_splitter_keeps_good_visual_prompts(monkeypatch):
+    import requests
+
+    from vgt.providers.llm import OpenAILLM
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    content = json.dumps(
+        {
+            "title": "Pigeon Bakery",
+            "scenes": [
+                {
+                    "text": "A pigeon runs a tiny bakery.",
+                    "image_prompt": "a plump pigeon in a chef hat behind a tiny bakery counter, cartoon, no text",
+                    "motion": "zoom_in",
+                },
+                {
+                    "text": "The croissants catch fire.",
+                    "image_prompt": "flames leaping from a tray of croissants while the pigeon gasps, cartoon, no text",
+                    "motion": "pan_left",
+                },
+            ],
+        }
+    )
+
+    class FakeResponse:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"choices": [{"message": {"content": content}}]}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResponse())
+    cfg = {
+        "provider": "openai",
+        "api_key_env": "OPENAI_API_KEY",
+        "model": "gpt-4o-mini",
+        "preserve_text": True,
+        "fallback": "stub",
+    }
+    result = OpenAILLM(cfg).generate("A pigeon runs a tiny bakery. The croissants catch fire.", scenes=2)
+    assert result["title"] == "Pigeon Bakery"
+    assert result["scenes"][0]["image_prompt"].startswith("a plump pigeon in a chef hat")
+    assert result["scenes"][0]["motion"] == "zoom_in"
