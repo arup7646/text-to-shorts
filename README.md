@@ -149,6 +149,7 @@ at `max_audio_speed`.
 | images | `sdwebui` | Automatic1111 / Forge / SD.Next `/sdapi/v1/txt2img` |
 | images | `openai` | `gpt-image-1` / `dall-e-3` |
 | images | `nvidia` | NVIDIA NIM hosted FLUX Klein (`POST /v1/genai/<model>`) |
+| images | `pollinations` | free keyless FLUX endpoint (one request per IP, 45 s spacing, wordmark trimmed) |
 | images | `replicate` | any Replicate model version that takes prompt/width/height |
 | tts | `stub` | synthesised babble with realistic timing |
 | tts | `elevenlabs` | `xi-api-key` streaming endpoint |
@@ -235,7 +236,7 @@ Providers are selected automatically from what is available:
 | Secret / tool | Effect |
 |---|---|
 | `OPENAI_API_KEY` | LLM script + `images.provider: openai` (`gpt-image-1`) |
-| `NVIDIA_API_KEY` | NVIDIA NIM script (`qwen/qwen4-35b-a3b`) + images (`black-forest-labs/flux.2-klein-4b`) when OpenAI is absent |
+| `NVIDIA_API_KEY` | NVIDIA NIM script (`qwen/qwen4-35b-a3b`) + images (`black-forest-labs/flux.2-klein-4b`) when OpenAI is absent; rejected/blocked scenes fall back to the keyless Pollinations endpoint |
 | `ELEVENLABS_API_KEY` | `tts.provider: elevenlabs` |
 | `REPLICATE_API_TOKEN` + `REPLICATE_VERSION` | Replicate images when OpenAI/NVIDIA are absent |
 | `espeak-ng` on PATH | free local narration fallback |
@@ -244,7 +245,8 @@ Providers are selected automatically from what is available:
 Optional repository variables override provider models/endpoints:
 `OPENAI_BASE_URL`, `OPENAI_SCRIPT_MODEL`, `OPENAI_IMAGE_MODEL`,
 `NVIDIA_SCRIPT_BASE_URL`, `NVIDIA_SCRIPT_MODEL`, `NVIDIA_IMAGE_BASE_URL`,
-`NVIDIA_IMAGE_MODEL`, `REPLICATE_VERSION`, `ELEVENLABS_VOICE_ID`.
+`NVIDIA_IMAGE_MODEL`, `NVIDIA_IMAGE_FALLBACK` (`pollinations` by default,
+`none` to disable), `REPLICATE_VERSION`, `ELEVENLABS_VOICE_ID`.
 
 [`.github/workflows/daily-short.yml`](.github/workflows/daily-short.yml) runs
 daily at 14:17 UTC and supports manual dispatch with optional `topic`, `style`
@@ -367,7 +369,7 @@ vgt/
   providers/
     base.py         registry
     llm.py          stub + OpenAI-compatible
-    images.py       stub + sdwebui + openai + nvidia + replicate
+    images.py       stub + sdwebui + openai + nvidia + pollinations + replicate
     tts.py          stub + elevenlabs + piper + espeak
   styles/           anime, cartoon, cinematic, documentary
 scripts/

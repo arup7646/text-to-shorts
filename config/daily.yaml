@@ -40,6 +40,9 @@ images:
   model: gpt-image-1
   api_key_env: OPENAI_API_KEY
   timeout: 240
+  # NVIDIA NIM rejects some ordinary prompts with CONTENT_FILTERED. daily_short
+  # sets this to pollinations by default so a rejected scene still gets art.
+  fallback: null
 
 tts:
   provider: espeak        # auto: elevenlabs -> espeak -> stub

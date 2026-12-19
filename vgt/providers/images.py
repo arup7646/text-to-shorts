@@ -2,11 +2,17 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
+import subprocess
+import sys
+import threading
 import time
 from typing import Any, Dict, Optional
+from urllib.parse import quote
 
 from .. import png
+from ..ffmpeg_tools import ffmpeg_path
 from .base import ProviderError, register
 
 
@@ -160,6 +166,98 @@ def nvidia_image_size(width: int, height: int, max_pixels: int = 1_062_400) -> t
     return width, height
 
 
+_POLLINATIONS_LOCK = threading.Lock()
+_POLLINATIONS_NEXT = 0.0
+
+
+def _trim_pollinations_branding(path: str, keep: float = 0.94) -> None:
+    """Crop the wordmark the free Pollinations endpoint burns into images.
+
+    The classic endpoint brands every response in the bottom-right corner. The
+    renderer cover-crops the sides for 9:16 but keeps the full height, so trim
+    the bottom strip here. A missing ffmpeg leaves the image untouched.
+    """
+    ffmpeg = ffmpeg_path()
+    if not ffmpeg:
+        return
+    tmp = f"{path}.trim.jpg"
+    try:
+        subprocess.run(
+            [
+                ffmpeg, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", path,
+                "-vf", f"crop=iw:trunc(ih*{keep}/2)*2:0:0",
+                "-q:v", "2", tmp,
+            ],
+            check=True,
+            timeout=60,
+        )
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
+class PollinationsImages(BaseImageProvider):
+    """Free Pollinations classic image endpoint.
+
+    No key and no account, but one request per IP at a time and a 45-second
+    gap between generations. Requests are serialised and spaced here so the
+    parallel pipeline never trips the limiter. Output is a JPEG branded with a
+    small wordmark in the bottom-right; the bottom strip is trimmed here.
+    """
+
+    name = "pollinations"
+
+    def generate(self, prompt: str, preset, out_path: str) -> str:
+        requests = _requests()
+        width, height = self._size(preset)
+        seed = int(preset.seed) if preset.seed is not None and int(preset.seed) >= 0 else int(
+            hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:8], 16
+        )
+        params = {
+            "width": width,
+            "height": height,
+            "model": self.cfg.get("model") or "flux",
+            "seed": seed,
+        }
+        base = (self.cfg.get("base_url") or "https://image.pollinations.ai/prompt").rstrip("/")
+        url = f"{base}/{quote(prompt, safe='')}"
+        timeout = float(self.cfg.get("timeout", 240))
+        min_interval = float(self.cfg.get("min_interval", 45.0))
+        last_error = ""
+        for _ in range(3):
+            global _POLLINATIONS_NEXT
+            with _POLLINATIONS_LOCK:
+                wait = _POLLINATIONS_NEXT - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+                response = requests.get(url, params=params, timeout=timeout)
+                _POLLINATIONS_NEXT = time.time() + min_interval
+            if response.status_code == 402:
+                retry_after = float(response.headers.get("retry-after") or 45)
+                last_error = "rate limited (HTTP 402)"
+                time.sleep(min(retry_after + 1.0, 120.0))
+                continue
+            if response.status_code >= 400:
+                raise ProviderError(
+                    f"pollinations HTTP {response.status_code}: {response.text[:300]}"
+                )
+            content_type = (response.headers.get("content-type") or "").lower()
+            content = response.content
+            if not content_type.startswith("image/") or len(content) < 1024:
+                raise ProviderError(
+                    f"pollinations returned non-image data ({content_type or 'unknown'})"
+                )
+            with open(out_path, "wb") as fh:
+                fh.write(content)
+            _trim_pollinations_branding(out_path)
+            return out_path
+        raise ProviderError(f"pollinations {last_error or 'did not return an image'}")
+
+
 class NvidiaImages(BaseImageProvider):
     """NVIDIA NIM hosted image generation (FLUX Klein endpoints).
 
@@ -167,12 +265,46 @@ class NvidiaImages(BaseImageProvider):
     prompt/width/height/steps/cfg_scale and a JPEG returned base64-encoded in
     artifacts[0].base64. Sizes are fitted to the hosted pixel cap, and the
     per-model step/CFG bounds are clamped to what the endpoint accepts.
+
+    Hosted NIM applies a content guardrail that can reject perfectly ordinary
+    prompts (finishReason CONTENT_FILTERED). When ``fallback`` is set to
+    ``pollinations``, rejected requests fall back to the free Pollinations
+    endpoint, and later scenes skip NIM for the rest of the run.
     """
 
     name = "nvidia"
     max_pixels = 1_062_400
 
+    def __init__(self, cfg: Dict[str, Any]):
+        super().__init__(cfg)
+        fallback = str(cfg.get("fallback") or "").strip().lower()
+        self._fallback = None
+        if fallback in ("pollinations", "auto"):
+            fallback_cfg = dict(cfg)
+            fallback_cfg["base_url"] = (
+                cfg.get("fallback_base_url") or "https://image.pollinations.ai/prompt"
+            )
+            fallback_cfg["model"] = cfg.get("fallback_model") or "flux"
+            fallback_cfg.pop("api_key_env", None)
+            self._fallback = PollinationsImages(fallback_cfg)
+        self._nvidia_disabled = False
+
     def generate(self, prompt: str, preset, out_path: str) -> str:
+        if self._nvidia_disabled and self._fallback is not None:
+            return self._fallback.generate(prompt, preset, out_path)
+        try:
+            return self._generate_nvidia(prompt, preset, out_path)
+        except ProviderError as exc:
+            if self._fallback is None:
+                raise
+            print(
+                f"[images] nvidia unavailable ({exc}); falling back to pollinations",
+                file=sys.stderr,
+            )
+            self._nvidia_disabled = True
+            return self._fallback.generate(prompt, preset, out_path)
+
+    def _generate_nvidia(self, prompt: str, preset, out_path: str) -> str:
         requests = _requests()
         key_env = self.cfg.get("api_key_env") or "NVIDIA_API_KEY"
         api_key = os.environ.get(key_env, "").strip()
@@ -285,4 +417,5 @@ register("images", "stub", StubImages)
 register("images", "sdwebui", SDWebUIImages)
 register("images", "openai", OpenAIImages)
 register("images", "nvidia", NvidiaImages)
+register("images", "pollinations", PollinationsImages)
 register("images", "replicate", ReplicateImages)

@@ -268,6 +268,139 @@ def test_nvidia_image_provider_request_and_payload(tmp_path, monkeypatch):
     assert (body["width"], body["height"]) == (832, 1248)
 
 
+def test_pollinations_image_provider_request(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from vgt.providers import images as image_providers
+
+    monkeypatch.setattr(image_providers, "_POLLINATIONS_NEXT", 0.0)
+
+    class FakeResponse:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+        content = b"pollinations-jpeg" * 100
+        text = ""
+
+    class FakeRequests:
+        def __init__(self):
+            self.calls = []
+
+        def get(self, url, params=None, timeout=None):
+            self.calls.append((url, params, timeout))
+            return FakeResponse()
+
+    fake = FakeRequests()
+    monkeypatch.setattr(image_providers, "_requests", lambda: fake)
+    trims = []
+    monkeypatch.setattr(
+        image_providers, "_trim_pollinations_branding", lambda path: trims.append(path)
+    )
+    provider = image_providers.PollinationsImages({"min_interval": 0, "model": "flux"})
+    preset = SimpleNamespace(width=832, height=1248, seed=42)
+    out = tmp_path / "frame.png"
+    provider.generate("a cartoon cat", preset, str(out))
+    url, params, _ = fake.calls[0]
+    assert url.startswith("https://image.pollinations.ai/prompt/")
+    assert params["width"] == 832 and params["height"] == 1248
+    assert params["seed"] == 42
+    assert params["model"] == "flux"
+    assert out.read_bytes() == FakeResponse.content
+    assert trims == [str(out)]
+
+
+def test_nvidia_falls_back_to_pollinations_on_filter(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from vgt.providers import images as image_providers
+
+    monkeypatch.setattr(image_providers, "_POLLINATIONS_NEXT", 0.0)
+
+    class NvidiaResponse:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return {"artifacts": [{"finishReason": "CONTENT_FILTERED", "base64": ""}]}
+
+    class PollinationsResponse:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+        content = b"fallback-jpeg" * 100
+        text = ""
+
+    class FakeRequests:
+        def __init__(self):
+            self.posts = 0
+            self.gets = 0
+            self.get_calls = []
+
+        def post(self, url, headers=None, json=None, timeout=None):
+            self.posts += 1
+            return NvidiaResponse()
+
+        def get(self, url, params=None, timeout=None):
+            self.gets += 1
+            self.get_calls.append((url, params))
+            return PollinationsResponse()
+
+    fake = FakeRequests()
+    monkeypatch.setattr(image_providers, "_requests", lambda: fake)
+    monkeypatch.setattr(image_providers, "_trim_pollinations_branding", lambda path: None)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
+    provider = image_providers.NvidiaImages(
+        {
+            "api_key_env": "NVIDIA_API_KEY",
+            "base_url": "https://ai.api.nvidia.com/v1/genai",
+            "model": "black-forest-labs/flux.2-klein-4b",
+            "fallback": "pollinations",
+            "min_interval": 0,
+        }
+    )
+    preset = SimpleNamespace(width=1024, height=1536, steps=28, cfg_scale=7.0, seed=5)
+    first = tmp_path / "first.png"
+    provider.generate("a cartoon cat", preset, str(first))
+    assert first.read_bytes() == PollinationsResponse.content
+    assert fake.posts == 1
+    assert fake.gets == 1
+    assert fake.get_calls[0][0].startswith("https://image.pollinations.ai/prompt/")
+
+    second = tmp_path / "second.png"
+    provider.generate("a cartoon dog", preset, str(second))
+    assert second.read_bytes() == PollinationsResponse.content
+    assert fake.posts == 1  # NIM is skipped after the first rejection
+    assert fake.gets == 2
+
+
+def test_trim_pollinations_branding_crops_bottom_strip(tmp_path, monkeypatch):
+    from vgt.providers import images as image_providers
+
+    path = tmp_path / "scene.jpg"
+    path.write_bytes(b"jpeg")
+
+    calls = []
+
+    def fake_run(argv, check=False, timeout=None):
+        calls.append(argv)
+        # ffmpeg writes its output to the last argument, the temp file
+        open(argv[-1], "wb").write(b"cropped")
+
+    monkeypatch.setattr(image_providers, "ffmpeg_path", lambda: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(image_providers.subprocess, "run", fake_run)
+    image_providers._trim_pollinations_branding(str(path))
+    assert path.read_bytes() == b"cropped"
+    assert "crop=iw:trunc(ih*0.94/2)*2:0:0" in calls[0]
+
+
+def test_trim_pollinations_branding_skips_without_ffmpeg(tmp_path, monkeypatch):
+    from vgt.providers import images as image_providers
+
+    path = tmp_path / "scene.jpg"
+    path.write_bytes(b"jpeg")
+    monkeypatch.setattr(image_providers, "ffmpeg_path", lambda: "")
+    image_providers._trim_pollinations_branding(str(path))
+    assert path.read_bytes() == b"jpeg"
+
+
 def test_nvidia_provider_resolution_and_runtime_config(tmp_path, monkeypatch):
     for key in (
         "OPENAI_API_KEY",
@@ -277,6 +410,7 @@ def test_nvidia_provider_resolution_and_runtime_config(tmp_path, monkeypatch):
         "NVIDIA_SCRIPT_MODEL",
         "NVIDIA_IMAGE_MODEL",
         "NVIDIA_IMAGE_BASE_URL",
+        "NVIDIA_IMAGE_FALLBACK",
     ):
         monkeypatch.delenv(key, raising=False)
     assert daily.resolve_llm_mode("auto") == "offline"
@@ -302,9 +436,11 @@ def test_nvidia_provider_resolution_and_runtime_config(tmp_path, monkeypatch):
     assert cfg["images"]["model"] == "black-forest-labs/flux.2-klein-4b"
     assert cfg["images"]["api_key_env"] == "NVIDIA_API_KEY"
     assert cfg["images"]["base_url"] == "https://ai.api.nvidia.com/v1/genai"
+    assert cfg["images"]["fallback"] == "pollinations"
 
     monkeypatch.setenv("NVIDIA_IMAGE_MODEL", "black-forest-labs/flux-3-image-klein")
     monkeypatch.setenv("NVIDIA_IMAGE_BASE_URL", "https://example.test/v1/genai/")
+    monkeypatch.setenv("NVIDIA_IMAGE_FALLBACK", "none")
     cfg = daily.build_runtime_config(
         base,
         out_dir=tmp_path / "out",
@@ -317,6 +453,7 @@ def test_nvidia_provider_resolution_and_runtime_config(tmp_path, monkeypatch):
     )
     assert cfg["images"]["model"] == "black-forest-labs/flux-3-image-klein"
     assert cfg["images"]["base_url"] == "https://example.test/v1/genai"
+    assert "fallback" not in cfg["images"]
 
 
 def test_nvidia_script_provider_request(monkeypatch):

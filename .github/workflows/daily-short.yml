@@ -84,6 +84,7 @@ jobs:
           NVIDIA_SCRIPT_MODEL: ${{ vars.NVIDIA_SCRIPT_MODEL }}
           NVIDIA_IMAGE_BASE_URL: ${{ vars.NVIDIA_IMAGE_BASE_URL }}
           NVIDIA_IMAGE_MODEL: ${{ vars.NVIDIA_IMAGE_MODEL }}
+          NVIDIA_IMAGE_FALLBACK: ${{ vars.NVIDIA_IMAGE_FALLBACK }}
           REPLICATE_VERSION: ${{ vars.REPLICATE_VERSION }}
           ELEVENLABS_VOICE_ID: ${{ vars.ELEVENLABS_VOICE_ID }}
           # Dispatch inputs are passed through env, never interpolated into run.

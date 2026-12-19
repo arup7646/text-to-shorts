@@ -641,6 +641,11 @@ def build_runtime_config(
             os.environ.get("NVIDIA_IMAGE_BASE_URL")
             or "https://ai.api.nvidia.com/v1/genai"
         ).rstrip("/")
+        fallback = (os.environ.get("NVIDIA_IMAGE_FALLBACK") or "pollinations").strip().lower()
+        if fallback in ("", "none", "off", "false", "0"):
+            images.pop("fallback", None)
+        else:
+            images["fallback"] = fallback
     elif image_provider == "replicate":
         images["api_key_env"] = "REPLICATE_API_TOKEN"
         images["version"] = os.environ.get("REPLICATE_VERSION", "")
@@ -778,7 +783,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--image-provider",
-        choices=("auto", "openai", "nvidia", "replicate", "sdwebui", "stub"),
+        choices=("auto", "openai", "nvidia", "pollinations", "replicate", "sdwebui", "stub"),
         default="auto",
     )
     parser.add_argument(
