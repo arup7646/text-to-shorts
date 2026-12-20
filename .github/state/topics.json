@@ -16,7 +16,15 @@
       "title": "The Pirate Who Feared Boats",
       "style": "cartoon",
       "video": "out/20261219-a-pirate-who-is-afraid-of-sh.mp4"
+    },
+    {
+      "date": "2026-12-20",
+      "topic": "a wizard who becomes a referee and awards points for creativity",
+      "slug": "20261220-a-wizard-who-becomes-a-refer",
+      "title": "The Wizard Referee",
+      "style": "cartoon",
+      "video": "out/20261220-a-wizard-who-becomes-a-refer.mp4"
     }
   ],
-  "updated_at": "2026-12-19T18:26:01+00:00"
+  "updated_at": "2026-12-20T18:22:17+00:00"
 }
