@@ -40,7 +40,15 @@
       "title": "A raccoon chef whose recipes always start with stolen snacks",
       "style": "cartoon",
       "video": "out/20261222-a-raccoon-chef-whose-recipes.mp4"
+    },
+    {
+      "date": "2026-12-23",
+      "topic": "a pirate who is allergic to treasure",
+      "slug": "20261223-a-pirate-who-is-allergic-to",
+      "title": "A pirate who is allergic to treasure",
+      "style": "cartoon",
+      "video": "out/20261223-a-pirate-who-is-allergic-to.mp4"
     }
   ],
-  "updated_at": "2026-12-22T20:39:59+00:00"
+  "updated_at": "2026-12-23T20:01:29+00:00"
 }
