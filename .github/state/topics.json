@@ -48,7 +48,15 @@
       "title": "A pirate who is allergic to treasure",
       "style": "cartoon",
       "video": "out/20261223-a-pirate-who-is-allergic-to.mp4"
+    },
+    {
+      "date": "2026-12-24",
+      "topic": "a dog who opens a detective agency and only finds his own toys",
+      "slug": "20261224-a-dog-who-opens-a-detective",
+      "title": "Sherlock Bones Detective Agency",
+      "style": "cartoon",
+      "video": "out/20261224-a-dog-who-opens-a-detective.mp4"
     }
   ],
-  "updated_at": "2026-12-23T20:01:29+00:00"
+  "updated_at": "2026-12-24T20:02:12+00:00"
 }
