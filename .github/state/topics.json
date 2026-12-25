@@ -56,7 +56,15 @@
       "title": "Sherlock Bones Detective Agency",
       "style": "cartoon",
       "video": "out/20261224-a-dog-who-opens-a-detective.mp4"
+    },
+    {
+      "date": "2026-12-25",
+      "topic": "a mummy who joins a yoga class to relax",
+      "slug": "20261225-a-mummy-who-joins-a-yoga-cla",
+      "title": "Mummy Issues",
+      "style": "cartoon",
+      "video": "out/20261225-a-mummy-who-joins-a-yoga-cla.mp4"
     }
   ],
-  "updated_at": "2026-12-24T20:02:12+00:00"
+  "updated_at": "2026-12-25T19:51:01+00:00"
 }
